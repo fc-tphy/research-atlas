@@ -1,0 +1,243 @@
+/* Mark the destination without moving the pointer's hit area. */
+:is(.rs-tab-scroll > .rs-tab, .tab-strip > .read-tab) {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-x pinch-zoom;
+  transition: opacity 100ms;
+}
+.atlas-moving-tab,
+.atlas-moving-tab * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.atlas-moving-tab iframe {
+  pointer-events: none;
+}
+[data-tab-moving] {
+  opacity: 0.38;
+}
+.atlas-moving-tab :is(.rs-tab, .read-tab) > button {
+  pointer-events: none;
+  transition: translate 110ms ease-out;
+}
+[data-tab-landing="before"] > button:first-child {
+  translate: 4px;
+}
+[data-tab-landing="after"] > button:first-child {
+  translate: -4px;
+}
+[data-tab-landing="before"]::after,
+[data-tab-landing="after"]::after,
+[data-tab-landing="outside"]::after,
+[data-tab-landing="end"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--green);
+  pointer-events: none;
+  animation: atlas-insert-tab 110ms ease-out;
+}
+[data-tab-landing="end"] {
+  position: relative;
+}
+[data-tab-landing="outside"]::after {
+  left: auto;
+  right: 0;
+  background: var(--ink);
+}
+:is([data-tab-landing="after"], [data-tab-landing="end"])::after {
+  left: auto;
+  right: 0;
+}
+.atlas-moving-tab :is(.rs-group-pill, .group-pill)[data-tab-landing="group"] {
+  background: var(--mint);
+  box-shadow: inset 0 0 0 1px var(--group-color, var(--green));
+  border-radius: 4px;
+}
+.atlas-tab-ghost,
+.atlas-tab-preview {
+  position: fixed;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  z-index: 12010;
+  box-sizing: border-box;
+}
+.atlas-tab-ghost,
+.atlas-dock-label {
+  padding: 5px 9px;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: 6px;
+  font: 500 var(--hint-size)/1.45 var(--body);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 2px 4px #0001,
+    0 5px 16px #0002;
+  white-space: nowrap;
+}
+.atlas-tab-ghost {
+  will-change: transform;
+  max-width: min(210px, 58vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: 3px solid var(--green);
+}
+.atlas-tab-preview:not([hidden]) {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+  border: 1.5px solid var(--green);
+  border-radius: 5px;
+  animation: atlas-dock 100ms ease-out;
+  transition:
+    left 115ms ease-out,
+    top 115ms ease-out,
+    width 115ms ease-out,
+    height 115ms ease-out;
+}
+.atlas-dock-label {
+  border-color: var(--green);
+  color: var(--on-accent);
+  background: var(--green);
+}
+@keyframes atlas-insert-tab {
+  from {
+    transform: scaleY(0.5);
+    opacity: 0.4;
+  }
+}
+@keyframes atlas-dock {
+  from {
+    opacity: 0.35;
+    transform: scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.rs-tab, .read-tab),
+  .atlas-moving-tab :is(.rs-tab, .read-tab) > button,
+  [data-tab-landing]::after,
+  .atlas-tab-preview:not([hidden]) {
+    transition: none;
+    animation: none;
+  }
+}
+
+.atlas-tree-ghost {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  top: -80px;
+  padding-block: 4px;
+  will-change: auto;
+}
+.atlas-tree-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.atlas-tree-ghost strong {
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+}
+[data-tree-moving] {
+  opacity: 0.42;
+}
+:is(
+  .tree-row,
+  .pc-folder,
+  .rs-tree-row,
+  .ex-folder,
+  .ex-tree-root,
+  .wa-root,
+  .wa-treeitem
+) {
+  transition:
+    opacity 100ms,
+    background-color 110ms,
+    box-shadow 110ms;
+}
+:is(.tree-row, .pc-folder) > button {
+  transition: translate 110ms ease-out;
+}
+:is(.tree-row[data-folder-placement="before"], .pc-folder[data-drop="before"])
+  > button {
+  translate: 0 2px;
+}
+:is(.tree-row[data-folder-placement="after"], .pc-folder[data-drop="after"])
+  > button {
+  translate: 0 -2px;
+}
+:is(.tree-row[data-folder-placement], .pc-folder[data-drop]) {
+  position: relative;
+}
+:is(
+  .tree-row[data-folder-placement="before"],
+  .pc-folder[data-drop="before"]
+)::before,
+:is(
+  .tree-row[data-folder-placement="after"],
+  .pc-folder[data-drop="after"]
+)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  inset-inline: var(--drop-indent, 4px) 4px;
+  height: 6px;
+  background:
+    radial-gradient(circle at 3px 3px, var(--green) 2.6px, transparent 3px),
+    linear-gradient(var(--green), var(--green)) left center / 100% 2px no-repeat;
+  transform-origin: left;
+  animation: atlas-insert-folder 110ms ease-out;
+}
+:is(
+  .tree-row[data-folder-placement="before"],
+  .pc-folder[data-drop="before"]
+)::before {
+  top: -1px;
+}
+:is(
+  .tree-row[data-folder-placement="after"],
+  .pc-folder[data-drop="after"]
+)::after {
+  bottom: -1px;
+}
+@keyframes atlas-insert-folder {
+  from {
+    transform: scaleX(0.75);
+    opacity: 0.45;
+  }
+}
+.wa-file-tree [data-tree-landing],
+.pc-folders .pc-folder[data-drop="inside"],
+.tree-row:is([data-folder-placement="inside"], [data-drop-target]),
+.rs-explorer-list .rs-tree-row.drop-target,
+.ex-tree [data-over="true"] {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--green);
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .tree-row,
+    .pc-folder,
+    .rs-tree-row,
+    .ex-folder,
+    .ex-tree-root,
+    .wa-root,
+    .wa-treeitem
+  ),
+  :is(.tree-row, .pc-folder) > button,
+  :is(.tree-row, .pc-folder)::before,
+  :is(.tree-row, .pc-folder)::after {
+    transition: none;
+    animation: none;
+    translate: none;
+  }
+}

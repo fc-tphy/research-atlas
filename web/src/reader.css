@@ -1,0 +1,70 @@
+/* PDF.js adds a measurement canvas to the body. Keep its line box out
+   of the viewport so only the editor scrolls during a search or jump. */
+body > canvas.hiddenCanvasElement {
+  display: none;
+}
+/* PDF.js v5 text layer metrics. Display coordinates follow the page viewport and CropBox. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  forced-color-adjust: none;
+  text-size-adjust: none;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.wa-pages:focus:not(:focus-visible), .pdf-scroll:focus:not(:focus-visible) { outline: none; }
+.textLayer::selection,
+.textLayer ::selection {
+  background: var(--selection-blue, rgb(82 158 250 / 40%));
+  color: transparent;
+}
+/* A finished annotated selection already has persistent geometry above the text. */
+.textLayer[data-picked] ::selection,
+.textLayer br::selection {
+  background: transparent;
+}
+
+.textLayer { --scale-round-x: 1px; --scale-round-y: 1px; user-select: text; -webkit-user-select: text; }
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-scroll { overflow-anchor: none; }
+
+
+[data-chat-crop] [data-pdf-sheet],
+[data-chat-crop] [data-pdf-sheet] * {
+  cursor: crosshair !important;
+  user-select: none !important;
+}
+.pdf-chat-box {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px #3884dc;
+  background: rgb(90 161 255 / 16%);
+}

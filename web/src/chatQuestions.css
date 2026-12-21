@@ -1,0 +1,122 @@
+.chat-questions {
+  display: grid;
+  gap: 7px;
+  margin-block: 9px;
+  color: var(--ink);
+  font-size: var(--cx-reading, 1em);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-questions fieldset {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-questions legend {
+  padding: 0;
+  margin-bottom: 7px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.chat-questions button.chat-option,
+.chat-questions button.choice-write,
+.chat-questions button.choice-send {
+  display: flex;
+  gap: 8px;
+  line-height: 1.45;
+  align-items: center;
+  justify-content: start;
+  color: inherit;
+  text-align: start;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.93em;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: transparent;
+}
+.chat-questions button.chat-option:hover {
+  border-color: var(--green);
+}
+.chat-questions button.chat-option[aria-pressed="true"] {
+  color: var(--selected-ink);
+  border-color: var(--green);
+  background: var(--mint);
+}
+.chat-questions .choice-mark {
+  flex: none;
+  align-self: start;
+  margin-top: 0.18em;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+}
+.chat-questions [aria-pressed="true"] .choice-mark,
+.chat-questions button.choice-send {
+  background: var(--green);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.chat-questions button.choice-send,
+.chat-questions button.choice-write {
+  padding: 5px 9px;
+  font-size: 0.86em;
+  width: fit-content;
+}
+.choice-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.choice-actions:empty {
+  display: none;
+}
+.choice-actions .choice-send {
+  margin-inline-start: auto;
+}
+.chat-questions button.choice-write {
+  color: var(--soft);
+  border-color: transparent;
+}
+.chat-questions button.choice-write:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.chat-questions button.choice-send:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+.chat-questions button.choice-send:disabled {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--soft);
+  opacity: 0.8;
+}
+.chat-questions textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.93em;
+}
+.chat-questions small {
+  display: block;
+  color: var(--soft);
+  font-size: 0.9em;
+}
+.chat-answered {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin-block: 8px;
+}

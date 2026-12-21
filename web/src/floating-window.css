@@ -1,0 +1,78 @@
+[data-atlas-window] {
+  -webkit-app-region: no-drag;
+  overscroll-behavior: contain;
+  outline: none;
+}
+[data-atlas-window][hidden] {
+  display: none !important;
+}
+[data-atlas-window][data-moved] {
+  position: fixed !important;
+  inset: var(--window-y) auto auto var(--window-x) !important;
+  margin: 0 !important;
+}
+[data-window-handle] {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+[data-window-handle]:active {
+  cursor: grabbing;
+}
+[data-window-handle] button {
+  cursor: pointer;
+}
+[data-window-handle] .window-minimize {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--soft);
+  min-width: 24px;
+  min-height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 3px;
+}
+[data-window-handle] .window-minimize:hover {
+  background: var(--mint);
+  color: var(--selected-ink);
+}
+#atlas-window-shelf:not(:empty) {
+  position: fixed;
+  z-index: 1200;
+  inset: auto 12px 12px auto;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-app-region: no-drag;
+}
+#atlas-window-shelf button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  max-width: min(228px, 72vw);
+  padding: 5px 10px;
+  background: var(--surface);
+  border: 1px solid var(--control-edge, var(--line));
+  border-radius: 7px;
+  color: var(--ink);
+  font: 500 var(--meta-size)/1.5 var(--body);
+}
+#atlas-window-shelf button:hover {
+  background: var(--mint);
+  color: var(--selected-ink);
+}
+#atlas-window-shelf svg {
+  flex: none;
+  color: var(--green);
+}
+#atlas-window-shelf span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

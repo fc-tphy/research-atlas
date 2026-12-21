@@ -1,0 +1,79 @@
+.paper-marks, .paper-note-editor {
+  width: 100%; max-width: 86ch; min-width: 0; margin-inline: auto;
+  color: var(--ink); container-type: inline-size;
+}
+.paper-marks section + section { margin-block-start: 1.4rem; }
+.paper-marks h4 { margin: 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--meta-size); }
+.paper-marks h5 {
+  margin: 14px 0 3px; color: var(--soft); font: 550 var(--meta-size)/1.4 var(--body);
+  display: flex; align-items: center; gap: 10px;
+}
+.paper-marks h5::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.paper-marks h5:first-child { margin-top: 0; }
+.paper-mark { display: flex; align-items: flex-start; gap: 6px; padding-block: 5px; }
+.paper-mark-source {
+  flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px;
+  padding: 4px 8px 4px 11px; border: 0; border-inline-start: 3px solid var(--mark-color);
+  border-radius: 0; background: transparent; color: inherit; text-align: start;
+}
+.paper-mark-source:hover { background: var(--panel); }
+.mark-kind { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); font-size: var(--meta-size); }
+.paper-mark q, .mark-comment { grid-column: 1; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.55; }
+.paper-mark q { quotes: none; }
+.mark-jump { grid-column: 2; grid-row: 1; color: var(--soft); opacity: 0; }
+.paper-mark-source:is(:hover,:focus-visible) .mark-jump { opacity: 1; }
+.paper-mark .mark-delete, .paper-note-bar button, .note-editor-foot button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto;
+  min-height: 27px; padding: 3px 6px; border: 0; background: transparent; color: var(--soft); white-space: nowrap;
+}
+.paper-mark .mark-delete { width: 28px; }
+.mark-stroke { grid-column: 1; height: 24px; width: min(100%, 100px); }
+.paper-mark .mark-delete:hover { color: var(--danger, #b84c4c); background: var(--panel); }
+.paper-notes-empty { display: flex; align-items: center; gap: 8px; color: var(--soft); }
+.dock-content:has(.paper-note-editor) { display: flex; flex-direction: column; padding: 0; }
+.dock-content .paper-note-editor { display: flex; flex: 1; min-height: 0; max-width: none; margin: 0; flex-direction: column; }
+.dock-content .paper-note-editor textarea, .paper-note-preview {
+  flex: 1; min-height: 0; width: 100%; max-width: none; box-sizing: border-box; margin: 0;
+  padding: 14px clamp(16px, 2.5vw, 34px); border: 0; border-radius: 0; background: transparent;
+  color: var(--ink); font: 400 var(--body-size, 15px)/1.65 var(--body); overflow-wrap: anywhere;
+  outline: none; box-shadow: none; resize: none; overflow: auto; tab-size: 2;
+}
+.dock-content .paper-note-editor textarea:focus-visible { outline: none; box-shadow: none; }
+#dock-note-actions { margin-inline-start: auto; align-self: center; }
+#dock-note-actions button { display: grid; place-items: center; width: 26px; height: 24px; border: 0; background: transparent; color: var(--soft); }
+#dock-note-actions button:is(:hover,[aria-pressed="true"]) { color: var(--ink); background: var(--panel); }
+.paper-note-preview { container-type: size; overflow-anchor: none; scrollbar-gutter: stable; overscroll-behavior: contain; }
+.paper-note-preview .markdown-answer { margin: 0; }
+.paper-note-preview .markdown-answer { display: flow-root; max-width: 100%; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.paper-note-preview .markdown-answer :is(h1,h2,h3) { line-height: 1.35; margin: 1em 0 .4em; font-weight: 620; }
+.paper-note-preview .markdown-answer h1 { font-size: 1.35em; }
+.paper-note-preview .markdown-answer h2 { font-size: 1.18em; }
+.paper-note-preview .markdown-answer :first-child { margin-top: 0; }
+.paper-note-preview .markdown-answer p { margin: .65em 0; line-height: 1.65; }
+.paper-note-preview .markdown-answer blockquote { margin: .7em 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--green); color: var(--soft); }
+.paper-note-preview img { display: block; max-width: 100%; max-height: 50vh; height: auto; object-fit: contain; border: 1px solid var(--line); border-radius: 4px; }
+.paper-note-preview .note-page-link {
+  display: inline-block; white-space: nowrap; color: var(--soft);
+  font: 450 calc(11.5 * var(--u)) / 1.3 var(--body); font-variant-numeric: tabular-nums;
+  text-decoration: underline; text-underline-offset: .16em; text-decoration-color: var(--line);
+}
+.paper-note-preview .note-page-link:is(:hover, :focus-visible) { color: var(--green); text-decoration-color: currentColor; }
+.paper-note-preview .markdown-answer .note-page-caption { margin: 2px 0 4px; line-height: 1; }
+.paper-note-preview .markdown-answer .note-citation {
+  display: grid; grid-template-columns: minmax(0, max-content) max-content; justify-content: start; align-items: end;
+  column-gap: 6px; row-gap: 2px; margin: 4px 0;
+}
+.paper-note-preview .note-citation > :is(p, blockquote),
+.paper-note-preview .note-citation blockquote p,
+.paper-note-preview .note-citation .katex-display,
+.paper-note-preview .note-citation .note-pdf-object { min-width: 0; margin: 0; }
+.paper-note-preview .note-citation blockquote { padding-inline-start: 8px; }
+.paper-note-preview .note-citation figcaption { line-height: 1; align-self: end; }
+.paper-note-preview .note-citation :is(img, canvas) { max-height: clamp(110px, 54cqh, 300px); object-fit: contain; object-position: left center; }
+@container (max-width: 255px) {
+  .paper-note-preview .markdown-answer .note-citation { grid-template-columns: minmax(0, 1fr); }
+}
+.paper-note-conflict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-block: 6px; }
+.note-pdf-object { display: block; position: relative; width: var(--note-native-width, 380px); max-width: 100%; margin-block: .6em; aspect-ratio: 3 / 1; overflow: hidden; }
+.paper-note-preview .note-pdf-object { max-height: clamp(90px, 54cqh, 300px); }
+.note-pdf-object canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; object-position: left center; }

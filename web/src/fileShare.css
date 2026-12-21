@@ -1,0 +1,45 @@
+.modal.file-share {
+  width: min(440px, 92vw);
+  overflow-wrap: anywhere;
+}
+.file-share .share-choices {
+  display: grid;
+  gap: 4px;
+  max-height: 52dvh;
+  overflow: auto;
+}
+.share-choices section {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.share-choices strong,
+.share-choices section > small {
+  display: block;
+  margin-bottom: 4px;
+}
+.share-choices small {
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.share-choices label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.share-choices label:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.share-choices label > span {
+  flex: 1;
+  min-width: 0;
+}
+.share-choices input[type="checkbox"] {
+  margin: 0;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}

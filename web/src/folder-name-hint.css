@@ -1,0 +1,47 @@
+.folder-name-hint {
+  position: fixed;
+  z-index: 1300;
+  width: max-content;
+  max-width: min(32rem, calc(100vw - 16px));
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  box-shadow: 0 2px 9px #0002;
+  color: var(--ink);
+  font: 400 var(--meta-size)/1.45 var(--body);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.workspace-path {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  padding: 3px 8px 6px;
+}
+.workspace-path > button[data-folder-label] {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  text-align: left;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--soft);
+  font-size: var(--hint-size);
+  line-height: 1.35;
+  cursor: pointer;
+  user-select: text;
+}
+.workspace-path > button[data-folder-label]:hover {
+  color: var(--ink);
+}
+

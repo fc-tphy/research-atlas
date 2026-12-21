@@ -1,0 +1,15 @@
+.atlas-action-hint {
+  position: fixed;
+  z-index: 2147483646;
+  max-width: min(310px, 90vw);
+  padding: 5px 9px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
+  border-radius: 5px;
+  box-shadow: 0 2px 9px #11182720;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
