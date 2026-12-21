@@ -158,6 +158,9 @@ svg.lucide {
   box-shadow: none;
 }
 .shell .brand > .theme-switch:hover { background: var(--green-hover); }
+.shell .brand > .theme-switch:has(> .atlas-mark) { background: transparent; padding: 0; }
+.theme-switch > .atlas-mark { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.theme-switch:hover > .atlas-mark { filter: brightness(1.08); }
 .shell .brand > .theme-switch:focus-visible { outline-color: var(--green); }
 .pdf-paper-filter { position: absolute; pointer-events: none; }
 .pdf-page > canvas, .pdf-preview-body img { filter: var(--pdf-display-filter, none); }

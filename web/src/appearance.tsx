@@ -139,6 +139,11 @@ const modes = {
   sage: { label: "护眼模式", icon: Leaf, paper: "sage", next: "light" },
 } as const;
 type Mode = keyof typeof modes;
+const appIcons = {
+  day: new URL("./atlas-day.png", import.meta.url).href,
+  night: new URL("./atlas-night.png", import.meta.url).href,
+};
+const iconVariant = (mode: Mode) => mode === "dark" ? "night" : "day";
 type Theme = Mode | "system";
 type PaperChoice = Paper | "auto";
 import {
@@ -434,6 +439,13 @@ export function AppearanceProvider({
   const icons = design?.recipe.icons ?? "classic";
   const theme = design?.recipe.mode ?? view.theme;
   const mode = theme === "system" ? (systemDark ? "dark" : "light") : theme;
+  const variant = iconVariant(mode);
+  useLayoutEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>("#atlas-app-icon");
+    if (!link || link.dataset.variant === variant) return;
+    link.href = appIcons[variant];
+    link.dataset.variant = variant;
+  }, [variant]);
   const paperChoice = trial ? "auto" : view.pdf_paper;
   const paper = paperChoice === "auto" ? modes[mode].paper : paperChoice;
   const customPaper = !!design && paperChoice === "auto";
@@ -659,7 +671,11 @@ export function ThemeSwitch({ library }: { library: string }) {
       title={title}
       onSwitch={() => switchMode(next)}
     >
-      <Icon size={20} strokeWidth={1.65} aria-hidden="true" />
+      {design?.recipe.ui?.avatar ? (
+        <Icon size={20} strokeWidth={1.65} aria-hidden="true" />
+      ) : (
+        <img className="atlas-mark" alt="" draggable={false} src={appIcons[iconVariant(mode)]} />
+      )}
     </AvatarAlerts>
   );
 }
