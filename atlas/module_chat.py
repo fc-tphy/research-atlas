@@ -545,6 +545,10 @@ def delete_chat(c, name, cid):
     c.execute(f"DELETE FROM jobs WHERE id IN ({agent_jobs})", (cid,))
     for table in ("turn_steers", "approvals", "events"):
         c.execute(f"DELETE FROM {table} WHERE run IN ({turns})", (cid,))
+    from . import approval_memory, research_locations
+    approval_memory.forget(c, conversation=cid)
+    c.execute("DELETE FROM settings WHERE key GLOB ? AND json_extract(value,'$.conversation')=?",
+              (research_locations.PREFIX + "*", cid))
     c.execute("DELETE FROM runs WHERE conversation=?", (cid,))
     c.execute("DELETE FROM reader_threads WHERE conversation=?", (cid,))
     c.execute("DELETE FROM settings WHERE key=?", ("chat.named." + cid,))

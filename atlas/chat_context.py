@@ -2,9 +2,11 @@
 
 import json
 
+from . import chat_questions, chat_transcript
 from .store import dump, require, sha
 
 PAGE = 3200
+INTERRUPTED = ("failed", "cancelled", "needs_review")
 
 # A shared interaction contract, independent of the module, transport and user wording.
 DIALOGUE = (
@@ -24,9 +26,44 @@ DIALOGUE = (
 )
 
 
-def recent_dialogue(c, conversation, backend, snapshot):
-    """Carry dialogue across UI changes, never replay old screens or attachments."""
-    history = []
+def _interrupted_reply(c, rid, status, answer, *, brief=True):
+    """Use the same public text as the chat, including the last unfinished delta."""
+    parts = chat_transcript.timeline(c, rid, [], answer)
+    progress = "\n\n".join(part["text"] for part in parts if part.get("text"))
+    if brief and len(progress) > 2200:
+        progress = progress[:500] + " … " + progress[-1700:]
+    # Tool names/counts signal work already attempted without sending commands,
+    # file contents, approval tokens or full receipts to the next model.
+    operations = [
+        f"{name} ×{count}" + (" (failed)" if kind == "tool_error" else "")
+        for kind, name, count in c.execute(
+            """SELECT type,substr(json_extract(data,'$.name'),1,64),count(*) FROM events
+               WHERE run=? AND type IN ('tool','tool_error') GROUP BY 1,2
+               ORDER BY max(cursor) DESC LIMIT 8""", (rid,)
+        ) if name
+    ]
+    marker = (f"[Interrupted: {status}. Partial history only. Do not resume without a new request. "
+              "Verify prior effects before repeating actions.]")
+    return "\n".join(filter(None, [marker, progress, "Tool reports: " + ", ".join(operations) if operations else ""]))
+
+
+def user_updates(c, rid, *, with_answers=False, with_quotes=False):
+    """Preserve the order of delivered steering and replies to interactive questions."""
+    quotes = "json_extract(payload,'$.message_quotes')" if with_quotes else "NULL"
+    updates = [
+        (created, quoted_request(prompt, json.loads(raw) if raw else None))
+        for created, prompt, raw in c.execute(
+            f"SELECT created,prompt,{quotes} FROM turn_steers WHERE run=? AND state='delivered' ORDER BY created,rowid",
+            (rid,),
+        )
+    ]
+    if with_answers:
+        updates.extend((created, f"{pair['title']} — {pair['answer']}") for created, pair in chat_questions.answered(c, rid))
+        updates.sort(key=lambda row: row[0])
+    return [text for _, text in updates]
+
+
+def _dialogue_scope(snapshot):
     boundary = ("workspace_type", "workspace_id", "connection", "connection_url", "permissions", "manuscript_access")
     if snapshot.get("module_chat"):
         boundary = ("workspace_type", "workspace_id", "permissions", "manuscript_access")
@@ -38,19 +75,39 @@ def recent_dialogue(c, conversation, backend, snapshot):
     paths = ["$." + key for key in boundary] + ["$.exploration.epoch", "$.module_chat"]
     expected = [snapshot.get(key) for key in boundary] + [(snapshot.get("exploration") or {}).get("epoch")]
     fields = ",".join("?" for _ in paths)
-    for rid, prior_backend, packed, question, answer in c.execute(
-        f"SELECT id,backend,json_extract(snapshot,{fields}),prompt,answer FROM runs "
-        "WHERE conversation=? AND status='succeeded' AND id<>? ORDER BY created DESC,rowid DESC LIMIT 6",
-        (*paths, conversation, snapshot.get("run_id", ""))
-    ):
+    def matches(packed):
         values = json.loads(packed)
-        if bool(values.pop()) != bool(snapshot.get("module_chat")):
+        return bool(values.pop()) == bool(snapshot.get("module_chat")) and values == expected
+    return f"json_extract(snapshot,{fields})", paths, matches
+
+
+def recent_dialogue(c, conversation, backend, snapshot, *, native_resumed=False):
+    """Carry dialogue across UI changes, never replay old screens or attachments."""
+    history = []
+    module = snapshot.get("module_chat")
+    scope, paths, matches = _dialogue_scope(snapshot)
+    statuses = ("succeeded", *INTERRUPTED) if module else ("succeeded",)
+    prior = ("FROM runs WHERE conversation=? AND rowid < coalesce((SELECT rowid FROM runs WHERE id=?),9223372036854775807) "
+             f"AND status IN ({','.join('?' for _ in statuses)}) ORDER BY created DESC,rowid DESC")
+    args = (conversation, snapshot.get("run_id", ""), *statuses)
+    if native_resumed:
+        # Healthy native turns already carry their own history. Avoid loading
+        # large snapshots on that path. Interrupted turns may have been dropped.
+        last = c.execute(f"SELECT backend,status {prior} LIMIT 1", args).fetchone()
+        if not last or tuple(last) == (backend, "succeeded"):
+            return []
+    for rid, prior_backend, packed, question, answer, status in c.execute(
+        f"SELECT id,backend,{scope},prompt,answer,status {prior} LIMIT 6", (*paths, *args)
+    ):
+        if native_resumed and prior_backend == backend and status == "succeeded":
             break
-        if (not snapshot.get("module_chat") and prior_backend != backend) or values != expected:
+        if (not module and prior_backend != backend) or not matches(packed):
             break
-        updates = [r[0] for r in c.execute(
-            "SELECT prompt FROM turn_steers WHERE run=? AND state='delivered' ORDER BY created,rowid", (rid,)
-        )]
+        if snapshot.get("checkpoint") and snapshot.get("continued_from") == rid:
+            continue  # Explicit continue already carries this turn's request and receipts.
+        updates = user_updates(c, rid, with_answers=status in INTERRUPTED)
+        if status in INTERRUPTED:
+            answer = _interrupted_reply(c, rid, status, answer)
         if updates:
             question = question[:1600] + "\nUser updates in order:\n" + "\n".join(updates)[-1600:]
         else:
@@ -234,17 +291,25 @@ def lookup(c, s, ident):
         row = c.execute("SELECT prompt,answer,status FROM runs WHERE conversation=? AND id=? AND id!=?",
                         (s["conversation_id"], rid, s["run_id"])).fetchone()
         require(row, "此对话中没有这轮消息", 404)
-        updates = [r[0] for r in c.execute("SELECT prompt FROM turn_steers WHERE run=? AND state='delivered' ORDER BY created,rowid", (rid,))]
-        return page(dump({**dict(row), "updates": updates}), int(off), lambda pos: f"history-turn:{pos}:{rid}")
+        detail = {**dict(row), "updates": user_updates(c, rid)}
+        if s.get("module_chat") and row["status"] in INTERRUPTED:
+            scope, paths, matches = _dialogue_scope(s)
+            if matches(c.execute(f"SELECT {scope} FROM runs WHERE id=?", (*paths, rid)).fetchone()[0]):
+                detail["partial"] = _interrupted_reply(c, rid, row["status"], row["answer"], brief=False)
+                answers = [pair for _, pair in chat_questions.answered(c, rid)]
+                if answers:
+                    detail["question_history"] = answers
+        return page(dump(detail), int(off), lambda pos: f"history-turn:{pos}:{rid}")
     if ident.startswith("history:"):
         term = ident.removeprefix("history:").strip()
-        rows = c.execute("""SELECT id,prompt,answer,
+        rows = c.execute("""SELECT id,prompt,answer,status,
             (SELECT prompt FROM turn_steers WHERE run=runs.id AND state='delivered' AND instr(lower(prompt),lower(?))
              ORDER BY created DESC LIMIT 1) AS steering FROM runs
             WHERE conversation=? AND id!=? AND (instr(lower(prompt),lower(?)) OR instr(lower(answer),lower(?))
             OR EXISTS (SELECT 1 FROM turn_steers WHERE run=runs.id AND state='delivered' AND instr(lower(prompt),lower(?))))
             ORDER BY created DESC,rowid DESC LIMIT 6""", (term, s["conversation_id"], s["run_id"], term, term, term))
         return {"items": [{"id": "history-turn:0:" + r["id"], "question": excerpt(r["prompt"], term, 240),
+                           **({"status": r["status"]} if r["status"] in INTERRUPTED else {}),
                            "reply": excerpt(r["answer"], term, 320),
                            **({"update": excerpt(r["steering"], term, 240)} if r["steering"] else {})} for r in rows]}
     return None
@@ -294,6 +359,28 @@ def model_receipt(name, args, result, call):
     result = model_sources(name, result)
     if not isinstance(result, dict):
         return result
+    # A connected read can arrive through any of these tools. Show the same
+    # live control API even to threads started before this tool was updated.
+    if name in ("site_browser", "read_web_page", "online_request") and result.get("status") == "ok":
+        dashboard = "https://www.overleaf.com/project"
+        if (name == "site_browser" and args.get("action") == "accounts" and
+                any(isinstance(r, dict) and r.get("method") == "browser" for r in result.get("sites") or [])):
+            result = {**result, "window_help": "On request, close an Atlas site window with site_browser "
+                      "action=close and data.url set to its origin. No navigation or logout."}
+        if ((result.get("service") == "browser" and str(result.get("url", "")).rstrip("/") == dashboard
+             and result.get("action") in ("open", "read"))
+                or (name == "site_browser" and args.get("action") == "accounts" and
+                    any(isinstance(r, dict) and r.get("origin") == "https://www.overleaf.com" and r.get("method") == "browser"
+                        and r.get("state") == "connected" and r.get("policy") != "read"
+                        for r in result.get("sites") or []))):
+            return {"browser_help": "To import a ZIP as a NEW Overleaf project when requested, call site_browser "
+                    "with action=import_zip, data.file set to the project-relative ZIP path, and reason. "
+                    "This read did not upload anything. No separate click or HTTP POST needed. "
+                    "If already submitted or pending, check the project list and do not repeat.", **result}
+        if result.get("service") == "browser" and result.get("controls"):
+            return {"browser_help": "Use site_browser with the control's action and exact data.url, data.control "
+                    "and data.label. Use read (optional data.waitFor text or data.filter label) after an action "
+                    "to check its effect without reopening or submitting twice.", **result}
     ref = str(args.get("id", "")) if name == "read_workspace_record" else ""
     if name in ("read_web_page", "search_web"):
         # Preserve titles, URLs, text and continuation offsets. Only collapse

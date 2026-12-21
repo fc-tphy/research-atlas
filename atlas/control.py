@@ -240,7 +240,9 @@ def serve(port, *, incoming=None, worker_gate=None, generation=1, desktop=None):
             if time.monotonic() - last_cleanup >= 10:
                 last_cleanup = time.monotonic()
                 try:
+                    from . import web_access
                     live_context.discard_finished()
+                    web_access.discard_finished()
                 except Exception:
                     import logging
                     logging.exception("Live chat buffer cleanup failed")

@@ -134,17 +134,21 @@ def decorate(c, row):
         row["question"] = question
 
 
-def history(c, row):
+def answered(c, run):
     # Native tool answers don't otherwise appear in turns or in steering history.
     pairs = c.execute("""
-        SELECT q.data, a.data FROM events q JOIN events a ON a.run=q.run
+        SELECT q.data, a.data, a.created FROM events q JOIN events a ON a.run=q.run
         AND json_extract(q.data,'$.id')=json_extract(a.data,'$.id')
         WHERE q.run=? AND q.type='input_request' AND a.type='input_reply'
-        ORDER BY q.cursor""", (row["id"],))
-    for request, response in pairs:
-        row.setdefault("question_history", []).extend(
-            {"title": q["title"], "answer": a}
-            for q, a in zip(json.loads(request)["questions"], json.loads(response)["answers"]))
+        ORDER BY a.cursor""", (run,))
+    for request, response, created in pairs:
+        for q, a in zip(json.loads(request)["questions"], json.loads(response)["answers"]):
+            yield created, {"title": q["title"], "answer": a}
+
+
+def history(c, row):
+    for _, pair in answered(c, row["id"]):
+        row.setdefault("question_history", []).append(pair)
 
 
 def reply(c, workspace, cid, run, payload):

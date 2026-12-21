@@ -1,4 +1,4 @@
-"""One user-selected destination for one assistant download."""
+"""Downloads with an explicitly selected, identity-checked destination."""
 
 import asyncio
 import json
@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from . import connectors, desktop, io_wait, research_access, research_locations
+from . import approval_memory as memory, connectors, desktop, io_wait, research_access, research_locations
 from .store import AtlasError, db, dump, require, set_setting, setting, sha, uid
 
 TOOL = "request_file_download"
@@ -24,10 +24,34 @@ def identity(path):
     return [info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size]
 
 
-def choose(ident):
+def _spec(req):
+    return memory.purpose("download", "download", httpx.URL(req["url"]).host + " / " + req["filename"],
+                          req["url"], req["filename"])
+
+
+def _saved_choice(c, request, run):
+    grant = memory.lookup(c, _spec(request), memory.conversation(c, run))
+    if not grant:
+        return None
+    dest = Path(grant["path"])
+    try:
+        if identity(dest.parent)[:2] != grant["directory"] or dest.parent.resolve(strict=True) != dest.parent:
+            return None
+        # A remembered destination never permits overwriting an existing file.
+        candidate, n = dest, 1
+        while os.path.lexists(candidate):
+            n += 1
+            candidate = dest.with_name(f"{dest.stem}_{n}{dest.suffix}")
+        return dump(dict(path=str(candidate), directory=grant["directory"], previous=None, consent=grant["id"]))
+    except (OSError, TypeError, RuntimeError):
+        return None
+
+
+def choose(ident, scope="once"):
+    require(scope in ("once", *memory.SCOPES), "授权范围无效")
     with db() as c:
         row = c.execute(
-            """SELECT a.request,r.snapshot FROM approvals a JOIN runs r ON r.id=a.run
+            """SELECT a.request,r.snapshot,r.conversation FROM approvals a JOIN runs r ON r.id=a.run
                WHERE a.id=? AND a.method=? AND a.decision IS NULL AND r.status IN ('running','waiting')""",
             (ident, TOOL),
         ).fetchone()
@@ -37,7 +61,8 @@ def choose(ident):
         chinese = setting(c, "preferences", {}).get("language") == "zh"
     dest = desktop.choose_destination(
         request["filename"],
-        "仅保存此次下载" if chinese else "Save this download once",
+        ("仅保存此次下载" if chinese else "Save this download once") if scope == "once"
+        else ("保存并记住下载目录" if chinese else "Save and remember folder"),
         source=request["url"],
     )
     decision = "decline"
@@ -70,6 +95,10 @@ def choose(ident):
                 c, research_locations.PREFIX + grant["id"], {**grant, "used": True}
             )
             decision = dump({**json.loads(decision), "grant": grant["id"]})
+        if dest is not None and scope in memory.SCOPES:
+            choice = json.loads(decision)
+            saved = memory.remember(c, _spec(request), row[2], scope, path=str(dest), directory=choice["directory"])
+            decision = dump({**choice, "consent": saved["id"]})
         wrote = c.execute(
             """UPDATE approvals SET decision=? WHERE id=? AND method=? AND decision IS NULL
                AND run IN (SELECT id FROM runs WHERE status IN ('running','waiting'))""",
@@ -79,7 +108,7 @@ def choose(ident):
     return {"selected": dest is not None}
 
 
-async def transfer(url, output):
+async def transfer(url, output, progress=None):
     async with httpx.AsyncClient(trust_env=False, timeout=None) as client:
         for _ in range(8):
             address, headers, extensions = await asyncio.to_thread(
@@ -92,13 +121,17 @@ async def transfer(url, output):
                     url = urljoin(url, response.headers["location"])
                     continue
                 require(response.is_success, f"HTTP {response.status_code}", 502)
+                size = response.headers.get("content-length", "")
+                total = int(size) if size.isdecimal() and not response.headers.get("content-encoding") else 0
                 async for chunk in response.aiter_bytes():
                     output.write(chunk)
+                    if progress:
+                        progress("download", output.tell(), total)
                 return
     raise AtlasError("网页重定向过多", 502)
 
 
-def save(url, choice, check, *, content=None):
+def save(url, choice, check, *, content=None, progress=None):
     dest = Path(choice["path"])
     from .research_locations import open_directory
 
@@ -113,7 +146,7 @@ def save(url, choice, check, *, content=None):
             os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd), "wb"
         ) as out:
             if content is None:
-                io_wait.wait_for_io(lambda: transfer(url, out), check)
+                io_wait.wait_for_io(lambda: transfer(url, out, progress) if progress else transfer(url, out), check)
             else:
                 out.write(content)
             out.flush()
@@ -163,10 +196,11 @@ def execute(snapshot, arguments, call_id, check):
     with db(True) as c:
         check(c)
         research_locations.snapshot_binding(c, snapshot)
+        saved = _saved_choice(c, request, run)
         if c.execute(
-            "INSERT OR IGNORE INTO approvals VALUES(?,?,?,?,NULL)",
-            (ident, run, TOOL, dump(request)),
-        ).rowcount:
+            "INSERT OR IGNORE INTO approvals VALUES(?,?,?,?,?)",
+            (ident, run, TOOL, dump(request), saved),
+        ).rowcount and not saved:
             event(c, run, "approval", {"id": ident, "method": TOOL, "request": request})
     while True:
         check()
@@ -202,6 +236,9 @@ def execute(snapshot, arguments, call_id, check):
         with db() as c:
             check(c)
             research_locations.snapshot_binding(c, snapshot)
+            if choice.get("consent"):
+                grant = memory.lookup(c, _spec(request), memory.conversation(c, run))
+                require(grant.get("id") == choice["consent"], "授权已失效", 403)
             if choice.get("grant"):
                 grant = setting(c, research_locations.PREFIX + choice["grant"])
                 require(
@@ -215,7 +252,14 @@ def execute(snapshot, arguments, call_id, check):
 
     result = {"status": "failed"}
     try:
-        result = save(url, choice, still_allowed)
+        from .site_transfers import reporter
+        with reporter(run, ident) as progress:
+            progress("download")
+            def monitor():
+                still_allowed()
+                progress()
+            still_allowed()
+            result = save(url, choice, monitor, progress=progress)
         return result
     finally:
         with db(True) as c:

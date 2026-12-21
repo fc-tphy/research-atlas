@@ -76,7 +76,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Research Atlas",
-    version="1.6.111",
+    version="1.6.123",
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
@@ -166,7 +166,7 @@ async def conflict(req, exc):
 def health():
     return {
         "status": "ok",
-        "version": "1.6.111",
+        "version": "1.6.123",
         "data": str(data_dir().relative_to(ROOT)),
     }
 
@@ -283,7 +283,7 @@ def bootstrap():
             "templates": documents.TEMPLATES,
             "sample": data_dir().name == "demo",
             "data": str(data_dir().relative_to(ROOT)),
-            "version": "1.6.111",
+            "version": "1.6.123",
             "library_id": c.execute("SELECT id FROM catalog_info").fetchone()[0],
         }
 
@@ -1018,6 +1018,24 @@ def approve_action(ident: str, p: dict):
     return respond(ident, p)
 
 
+@api.put("/site-transfers/{ident}/cancel")
+def cancel_transfer(ident: str):
+    from .site_transfers import cancel
+    return cancel(ident)
+
+
+@api.get("/site-accounts")
+def site_accounts(owner: str):
+    from .site_accounts import describe
+    return JSONResponse(describe(owner), headers={"Cache-Control": "no-store"})
+
+
+@api.put("/site-accounts")
+def manage_site_account(p: dict):
+    from .site_accounts import manage
+    return JSONResponse(manage(p), headers={"Cache-Control": "no-store"})
+
+
 @api.get("/action-grants")
 def action_grants(owner: str):
     from .agent_authority import describe
@@ -1049,8 +1067,18 @@ def delete_action_grant(ident: str):
 
 @api.post("/approvals/{ident}")
 def approval(ident: str, p: dict):
+    from . import approval_memory as memory
     require(p["decision"] in ("accept", "decline"), "审批决定无效")
+    scope = p.get("scope", "once")
+    require(scope in ("once", *memory.SCOPES), "授权范围无效")
     with db(True) as c:
+        if p["decision"] == "accept" and scope != "once":
+            row = c.execute("""SELECT a.method,a.request,r.snapshot,r.conversation
+                FROM approvals a JOIN runs r ON a.run=r.id WHERE a.id=? AND a.decision IS NULL
+                AND r.status IN ('running','waiting')""", (ident,)).fetchone()
+            require(row, "此授权请求已结束", 409)
+            spec = memory.native(row[0], json.loads(row[1]), json.loads(row[2]))
+            memory.remember(c, spec, row[3], scope)
         return {
             "updated": c.execute(
                 """UPDATE approvals SET decision=? WHERE id=? AND decision IS NULL

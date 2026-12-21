@@ -2,10 +2,10 @@
 
 import base64
 import json
-from . import assistant, chat_context, module_chat
+from . import assistant, chat_context, model_connections, module_chat
 from .store import data_path, dump, preferences, require, sha
 
-INTERRUPTED = ("failed", "cancelled", "needs_review")
+INTERRUPTED = chat_context.INTERRUPTED
 
 
 def last_progress(c, run):
@@ -92,6 +92,12 @@ def resume(c, workspace, cid, run, window=None):
             and s["current_kind"] != "work"
         ),
     }
+    if p["effort"]:
+        # Continue on the same model. An old checkpoint is not a capability list.
+        conn = model_connections.definition(c, p["connection"])
+        model_connections.check_run_route(conn, s)
+        if p["effort"] not in model_connections.effort_choices(c, conn, p["model"]):
+            p["effort"] = ""
     if scope.get("selected"):
         p["selected_ids"] = [it["id"] for it in s["catalog"]["items"]]
     if window and window.get("screen") is not None:
@@ -117,13 +123,7 @@ def resume(c, workspace, cid, run, window=None):
                 works[w] = None
         if receipt[1]:
             jobs[receipt[1]] = None
-    steers = [
-        chat_context.quoted_request(r["prompt"], json.loads(r["payload"]).get("message_quotes"))
-        for r in c.execute(
-            "SELECT prompt,payload FROM turn_steers WHERE run=? AND state='delivered' ORDER BY created,rowid",
-            (run,),
-        )
-    ]
+    steers = chat_context.user_updates(c, run, with_answers=True, with_quotes=True)
     checkpoint = {
         "original_request": prev.get("original_request", row["prompt"]),
         "last_progress": last_progress(c, run),

@@ -5,12 +5,29 @@ import json
 import time
 from threading import Event, Lock
 
-from .store import AtlasError, set_setting, setting
+from .store import AtlasError, dump, set_setting, setting, sha
+
+
+def native_tools(module):
+    """One registration per module, independent of the visible file and chat mode.
+
+    Codex binds dynamicTools at thread/start. The actual permissions are still
+    checked against the live turn by assistant.available on every call.
+    """
+    from . import assistant
+
+    scope = {"module_chat": True, "workspace_type": module, "mode": "agent",
+             "write_targets": [], "current_kind": ""}
+    if module == "literature":
+        scope["catalog"] = {}
+    return assistant.tool_specs(scope)
 
 
 def context_key(module):
-    # Dynamic tools are registered only at thread creation.
-    return "module-chat-v6/" + module
+    # Neither resume nor fork can install a new tool. Include descriptions
+    # too: new actions can be added without changing a tool's JSON schema.
+    fingerprint = sha(dump(native_tools(module)).encode())[:24]
+    return f"module-chat-v7/{module}/{fingerprint}"
 
 
 def signature(cid, images, login, cli_path=""):
@@ -40,9 +57,9 @@ def next_prepare(c):
     c.execute("DELETE FROM settings WHERE key=?", (row["key"],))
     request = json.loads(row["value"])
     eligible = c.execute("""SELECT 1 FROM conversations cv LEFT JOIN chat_state st ON st.conversation=cv.id
-        WHERE cv.id=? AND cv.thread=? AND coalesce(st.archived,0)=0 AND NOT EXISTS
+        WHERE cv.id=? AND cv.thread=? AND cv.context_key=? AND coalesce(st.archived,0)=0 AND NOT EXISTS
         (SELECT 1 FROM runs WHERE conversation=cv.id AND status IN ('queued','running','waiting'))""",
-        (request["cid"], request["thread"])).fetchone()
+        (request["cid"], request["thread"], context_key(request["module"]))).fetchone()
     if eligible:
         from . import model_connections
         conn = model_connections.definition(c, "codex")

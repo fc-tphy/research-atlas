@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import time
 from urllib.parse import quote
 
@@ -105,12 +106,16 @@ async def _detail_controls(client, base, protocol, name, validate):
             return None
         # Opening a list only reads metadata. Validation is reserved for an
         # explicit add, refresh or probe. A 2xx may mean a parameter was ignored.
+        # OpenAI rejects a malformed parameter before it resolves the model.
+        # Only use model metadata / the exact model card for that endpoint.
+        if protocol in ("openai", "responses") and base.rstrip("/") == model_efforts.OPENAI_BASE:
+            return None
         validation = _validation_request(protocol, name) if validate else None
         if validation:
             path, payload = validation
             res = await client.post(base + path, json=payload)
             if res.status_code in (400, 422):
-                return model_efforts.from_validation(res.json(), protocol)
+                return model_efforts.probe_controls(res.json(), protocol)
     except (httpx.HTTPError, ValueError, OSError):
         return None
     return None
@@ -127,6 +132,8 @@ def detect_efforts(conn, items, names, *, validate=False):
         if not name or not ai_permissions.valid_model(name) or name in (".", ".."):
             continue
         entry = by_id.get(name, {})
+        if entry:
+            model_efforts.repair_cached_controls(conn, entry)
         if entry.get("effort_source") == "provider":
             continue
         if not entry.get("effort_source") and entry.get("efforts") and entry.get("effort_labels") != {}:
@@ -163,12 +170,16 @@ def detect_efforts(conn, items, names, *, validate=False):
     results = io_wait.wait_for_io(batch)
     for name, info in zip(pending, results):
         entry = by_id.get(name)
-        prior = conn.get("model_metadata", {}).get(name) or entry or {}
+        prior = dict(conn.get("model_metadata", {}).get(name) or entry or {})
+        if prior:
+            prior["id"] = name
+            model_efforts.repair_cached_controls(conn, prior)
         if not info:
             if entry is None:
                 # A model missing from the list stays a previous/manual entry.
                 continue
-            if prior.get("effort_source") in ("provider", "documented") and prior.get("efforts"):
+            if (prior.get("effort_source") == "provider" or
+                    prior.get("effort_source") == "documented" and prior.get("efforts")):
                 info = {k: prior[k] for k in model_efforts.FIELDS if k in prior}
             else:
                 info = model_efforts.documented(conn, name)
@@ -181,6 +192,40 @@ def detect_efforts(conn, items, names, *, validate=False):
             entry.pop(key, None)
         entry.update(info, effort_checked_at=time.time())
     return items
+
+
+def rejection(res, protocol, effort):
+    """Recognize parameter errors without echoing provider text, prompts or credentials."""
+    generic = f"模型返回 HTTP {res.status_code}"
+    if res.status_code not in (400, 422) or protocol not in model_efforts.PARAMETERS:
+        return generic, None
+    try:
+        data = res.json()
+    except ValueError:
+        return generic, None
+    if not isinstance(data, dict):
+        return generic, None
+    errors = data.get("detail", data.get("error", data))
+    for error in errors if isinstance(errors, list) else [errors]:
+        if not isinstance(error, dict):
+            continue
+        field = str(error.get("param") or error.get("field") or "").removeprefix("body.")
+        message = str(error.get("message") or error.get("msg") or "")[:2048]
+        if effort:
+            controls = model_efforts.from_validation(error, protocol)
+            if controls is not None and effort not in controls["efforts"]:
+                return generic + " · 模型拒绝了所选思考深度。请选择默认或其他可用档位。", controls
+            if field in model_efforts.PARAMETERS[protocol] or not field and any(
+                    re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", message, re.I)
+                    for p in model_efforts.PARAMETERS[protocol] if p != "think"):
+                return generic + " · 模型拒绝了所选思考深度。请选择默认或其他可用档位。", None
+        if error.get("code") == "context_length_exceeded":
+            return generic + " · 输入超出模型的上下文长度。请缩短输入或减少附件。", None
+        if field == "model":
+            return generic + " · 请检查当前连接是否支持所选模型。", None
+        if field.split("[")[0].split(".")[0] in ("tools", "tool_choice", "functions"):
+            return generic + " · 模型拒绝了工具定义。请检查连接协议。", None
+    return generic, None
 
 
 def discover(conn):

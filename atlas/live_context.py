@@ -191,8 +191,13 @@ def _local(c, s, resource):
     kind = parts[0]
     if kind == "ssh":
         from . import ssh_context
-        require(s["workspace_type"] == "research" and live.get("ssh_version") and
+        require(s["workspace_type"] == "research" and
                 screen.get("workspace", {}).get("id") == s.get("workspace_id"), "仅限当前研究对话", 403)
+        if not live.get("ssh_version") and len(parts) == 1:
+            return {"servers": [], "active": None,
+                    "message": "No SSH folders currently shared. Use atlas_ui read with filter SSH "
+                               "to check the connection dialog or the Remote SSH button in Research."}
+        require(live.get("ssh_version"), "此远程会话已关闭或未共享", 403)
         return ssh_context.read(run, live, parts, ai_permissions.defaults(c))
     if kind in ("editor", "terminal"):
         require(live.get(kind), "未共享此内容，请检查 AI 权限和当前文件。", 403)
@@ -233,9 +238,21 @@ def serve(key, run, resource):
     with db() as c:
         row = c.execute("SELECT snapshot FROM runs WHERE id=? AND status IN ('queued','running','waiting')", (run,)).fetchone()
         require(row, "仅限当前对话", 403)
+        if resource.startswith("transfer-update:"):
+            from .site_transfers import worker_progress
+            return worker_progress(c, run, resource)
         if resource.startswith("authorized-secret:"):
             from .agent_authority import credential
             return credential(c, run, resource.partition(":")[2])
+        if resource.startswith("authorized-page:"):
+            from .web_access import saved_page
+            return saved_page(c, run, resource.partition(":")[2])
+        if resource.startswith("authorized-interface:"):
+            from .atlas_controls import perform
+            return perform(c, run, resource.partition(":")[2])
+        if resource.startswith("authorized-browser:"):
+            from .site_accounts import browse
+            return browse(c, run, resource.partition(":")[2])
         return _local(c, json.loads(row[0]), resource)
 
 
@@ -246,8 +263,29 @@ def action_credential(c, snapshot, ident):
     return _from_parent(snapshot, "authorized-secret:" + ident)
 
 
+def authorized_page(c, snapshot, ident):
+    if not _parent:
+        from .web_access import saved_page
+        return saved_page(c, snapshot["run_id"], ident)
+    return _from_parent(snapshot, "authorized-page:" + ident)
+
+
+def browser_action(c, snapshot, ident):
+    if not _parent:
+        from .site_accounts import browse
+        return browse(c, snapshot["run_id"], ident)
+    return _from_parent(snapshot, "authorized-browser:" + ident)
+
+
+def interface_action(c, snapshot, ident):
+    if not _parent:
+        from .atlas_controls import perform
+        return perform(c, snapshot["run_id"], ident)
+    return _from_parent(snapshot, "authorized-interface:" + ident)
+
+
 def read(c, snapshot, resource):
-    require(not resource.startswith("authorized-secret:"), "此内容不对模型开放", 403)
+    require(not resource.startswith(("authorized-secret:", "authorized-browser:", "authorized-interface:", "authorized-page:", "transfer-update:")), "此内容不对模型开放", 403)
     if not _parent:
         return _local(c, snapshot, resource)
     return _from_parent(snapshot, resource)
@@ -255,7 +293,8 @@ def read(c, snapshot, resource):
 
 def _from_parent(snapshot, resource):
     port, key = _parent
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    timeout = None if resource.startswith(("authorized-browser:", "authorized-page:")) else 60 if resource.startswith("authorized-secret:") else 8
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         args = urlencode({"run": snapshot["run_id"], "resource": resource})
         connection.request("GET", "/api/v1/chat/live-context?" + args, headers={"X-Atlas-Live": key})

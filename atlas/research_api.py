@@ -360,7 +360,7 @@ def change_location(pid: str, p: dict):
     with db(True) as c:
         b = loc.binding(c, pid)
         access.check_folder(b, p["folder_key"])
-        existing = next((g for g in loc.visible(c, pid, b) if g["id"] == p.get("id")), None)
+        existing = next((g for g in loc.visible(c, pid, b, manage=True) if g["id"] == p.get("id")), None)
         if p.get("id"):
             require(existing, "该授权位置不存在", 404)
             if p.get("remove"):
@@ -369,12 +369,18 @@ def change_location(pid: str, p: dict):
             require(not existing["used"] and not (existing["scope"] == "once" and existing["request"]),
                     "此授权请求已结束", 409)
         path = loc.location(p.get("path") or (existing or {}).get("path"))
+        cid = (existing or {}).get("conversation", "")
+        if p["scope"] == "conversation" and not existing:
+            parent = next((g for g in loc.visible(c, pid, b, manage=True)
+                           if g["id"] == p.get("parent_id") and g["scope"] == "conversation"), None)
+            require(parent and parent["directory"] and Path(parent["path"]) in path.parents, "Invalid parent", 409)
+            cid = parent["conversation"]
         # Editing a pre-upgrade Research grant must not silently share its rights.
         legacy = existing and existing["scope"] == "permanent" and not existing.get("all_modules")
         shared = p.get("all_modules") is True or (not legacy and p.get("all_modules") is not False)
         require(shared or b.get("module", "research") == "research", "权限设置无效")
         return loc.put(c, pid, b, path, p["mode"], p["scope"], fixed=existing["id"] if existing else None,
-                       all_modules=shared)
+                       all_modules=shared, conversation=cid)
 
 
 @router.get("/{pid}/locations/tree")
@@ -383,7 +389,7 @@ def location_tree(pid: str, folder_key: str, ident: str, path: str):
     with db() as c:
         b = loc.binding(c, pid)
         access.check_folder(b, folder_key)
-        base = next((g for g in loc.visible(c, pid, b) if g["id"] == ident and g["directory"]), None)
+        base = next((g for g in loc.visible(c, pid, b, manage=True) if g["id"] == ident and g["directory"]), None)
         target = loc.location(path)
         require(base and target.is_relative_to(Path(base["path"])) and target.is_dir(), "该授权位置不存在", 404)
         loc.external(target, b)
@@ -401,9 +407,9 @@ def location_decision(pid: str, ident: str, p: dict):
 
 
 @router.put("/download-requests/{ident}/choose")
-def choose_download(ident: str):
+def choose_download(ident: str, p: dict | None = None):
     from . import research_downloads
-    return research_downloads.choose(ident)
+    return research_downloads.choose(ident, (p or {}).get("scope", "once"))
 
 
 @router.post("/{pid}/explorer")

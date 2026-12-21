@@ -222,16 +222,20 @@ def inspect_model_efforts(ident: str, p: dict):
     before = {m["id"]: m for m in cached.get("items", [])}
     require(all(n in before for n in names), "模型名称无效")
     now = time.time()
-    selected = [dict(before[n]) for n in dict.fromkeys(names)
-                if before[n].get("effort_source") not in ("provider", "manual")
-                and (validate or now - before[n].get("effort_checked_at", 0) > 86400)]
+    selected = []
+    for name in dict.fromkeys(names):
+        entry = dict(before[name])
+        if model_efforts.repair_cached_controls(conn, entry) or (
+                entry.get("effort_source") not in ("provider", "manual")
+                and (validate or now - entry.get("effort_checked_at", 0) > 86400)):
+            selected.append(entry)
     if not selected:
         return {"changed": False}
     provider_api.detect_efforts(conn, selected, [m["id"] for m in selected], validate=validate)
     with db(True) as c:
         current = model_connections.definition(c, ident)
         latest = setting(c, key, {})
-        if (current["url"] != conn["url"] or current["protocol"] != conn["protocol"]
+        if (not model_connections.same_endpoint(current, conn)
                 or latest.get("time") != cached.get("time") or current.get("disconnected")):
             return {"changed": False}
         entries = {m["id"]: m for m in latest.get("items", [])}
@@ -276,7 +280,7 @@ def save_connection(ident: str, p: dict):
         if checked:
             latest = setting(c, key, {})
             current = model_connections.definition(c, ident)
-            require(current["url"] == conn["url"] and current["protocol"] == conn["protocol"]
+            require(model_connections.same_endpoint(current, conn)
                     and latest.get("time") == cached.get("time") and not current.get("disconnected"),
                     "模型连接已更改，请重试", 409)
             entries = {item["id"]: item for item in latest.get("items", [])}
@@ -699,8 +703,9 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                 THEN json_object('name','workspace_job','job',json_extract(data,'$.receipt.id'),
                                  'stage',json_extract(data,'$.receipt.stage'),'status',json_extract(data,'$.receipt.status'))
                 WHEN type='tool' AND
+                coalesce(json_extract(data,'$.receipt.service'),'') <> 'browser' AND
                 json_extract(data,'$.name') NOT IN ('run_workspace_command','list_workspace_files','open_workspace_item',
-                    'git_workspace','forge_request','online_request') AND
+                    'git_workspace','forge_request','online_request','site_browser','atlas_ui') AND
                 json_extract(data,'$.receipt.exit_code') IS NULL AND
                 coalesce(json_extract(data,'$.receipt.status'),'') NOT IN ('declined','failed','error','started') AND
                 coalesce(json_extract(data,'$.receipt.status'),'') <> 'needs_attachment'
@@ -753,6 +758,9 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                         from .research_locations import request_details
                         entry.update(method=d["method"], request=request_details(d["method"], d["request"]),
                                      decision=bool(approval and approval[0]))
+                        if not entry["decision"] and d["method"] == "website_access" and entry["request"].get("verification"):
+                            from .web_access import window_state
+                            entry["request"].update(window_state(d["id"]))
                 result = d.get("receipt") or {}
                 annotate(entry, result, failures)
                 if (
@@ -788,6 +796,9 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                         if files:
                             r["theme_proposal"]["linked"] = {"run": r["id"], "roles": list(files)}
             if active:
+                from .site_transfers import status
+                if transfers := status(r["id"]):
+                    r["transfers"] = transfers
                 tip = c.execute("SELECT cursor,type FROM events WHERE run=? ORDER BY cursor DESC LIMIT 1",
                                 (r["id"],)).fetchone()
                 r["stream_cursor"] = tip["cursor"] if tip else 0

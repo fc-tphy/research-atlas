@@ -10,7 +10,7 @@ from . import research_access as access, research_space as space
 from .store import AtlasError, NAMES, data_dir, db, dump, get, require, set_setting, sha, uid
 
 TOOL = "use_local_path"
-SCOPES = ("once", "project", "permanent")
+SCOPES = ("once", "conversation", "project", "permanent")
 PREFIX = "research.access-grant."
 
 
@@ -36,7 +36,9 @@ def binding(c, pid):
 def snapshot_binding(c, snapshot):
     require(snapshot.get("module_chat") and not snapshot.get("analysis_only"), "工具超出会话权限", 403)
     pid = owner(snapshot)
-    return binding(c, pid) if pid.startswith("@") else access.snapshot_binding(c, snapshot)
+    from .approval_memory import conversation
+    b = binding(c, pid) if pid.startswith("@") else access.snapshot_binding(c, snapshot)
+    return {**b, "_conversation": conversation(c, snapshot.get("run_id"))}
 
 
 def location(value):
@@ -58,7 +60,7 @@ def external(path, binding):
     )
 
 
-def visible(c, pid, binding):
+def visible(c, pid, binding, *, manage=False):
     rows = c.execute(
         "SELECT value FROM settings WHERE key GLOB ? ORDER BY rowid", (PREFIX + "*",)
     )
@@ -67,12 +69,17 @@ def visible(c, pid, binding):
         for row in rows
         if ((g := json.loads(row[0]))["scope"] == "permanent"
             and (g.get("all_modules") or binding.get("module", "research") == "research"))
-        or (g["project"] == pid and g["folder"] == access.folder_key(binding))
+        or (g["project"] == pid and g["folder"] == access.folder_key(binding)
+            and (g["scope"] != "conversation" or manage or
+                 (g.get("conversation") and g["conversation"] == binding.get("_conversation"))))
     ]
 
 
-def put(c, pid, binding, path, mode, duration, *, fixed=None, request="", all_modules=True):
+def put(c, pid, binding, path, mode, duration, *, fixed=None, request="", all_modules=True, conversation=""):
     require(mode in access.MODES and duration in SCOPES, "权限设置无效")
+    if duration == "conversation":
+        require(conversation, "No active conversation", 409)
+        binding = {**binding, "_conversation": conversation}
     external(path, binding)
     directory = path.is_dir()
     parent = path if directory else path.parent
@@ -104,6 +111,7 @@ def put(c, pid, binding, path, mode, duration, *, fixed=None, request="", all_mo
         "anchor": [info.st_dev, info.st_ino],
         "mode": mode,
         "scope": duration,
+        **({"conversation": conversation} if duration == "conversation" else {}),
         "all_modules": shared,
         "project": pid,
         "folder": access.folder_key(binding),
@@ -131,7 +139,7 @@ def eligible(c, pid, binding, path, read, write, call_id, *, active_once=None):
     # override a permanent rule for the same path, and a one-off can override both.
     tier = lambda g: (
         len(Path(g["path"]).parts),
-        {"permanent": 0, "project": 1, "once": 2}[g["scope"]],
+        {"permanent": 0, "project": 1, "conversation": 2, "once": 3}[g["scope"]],
     )
     priority = max(map(tier, candidates))
     for g in reversed(candidates):
@@ -153,7 +161,7 @@ def eligible(c, pid, binding, path, read, write, call_id, *, active_once=None):
 
 def decide(c, pid, binding, ident, duration, mode):
     row = c.execute(
-        """SELECT a.request FROM approvals a JOIN runs r ON r.id=a.run
+        """SELECT a.request,r.conversation FROM approvals a JOIN runs r ON r.id=a.run
         WHERE a.id=? AND a.method=? AND a.decision IS NULL AND r.status IN ('running','waiting')""",
         (ident, TOOL),
     ).fetchone()
@@ -170,7 +178,7 @@ def decide(c, pid, binding, ident, duration, mode):
         require(mode == req["mode"], "权限设置无效")
         p = location(req["path"])
         require(str(p) == req["path"], "保存位置已改变", 409)
-        g = put(c, pid, binding, p, mode, duration, request=ident)
+        g = put(c, pid, binding, p, mode, duration, request=ident, conversation=row[1])
         decision = g["id"]
     c.execute("UPDATE approvals SET decision=? WHERE id=?", (decision, ident))
 
@@ -209,8 +217,14 @@ def overview(c, pid, binding):
                 "method": row["method"],
             }
         )
+    locations = visible(c, pid, binding, manage=True)
+    for g in locations:
+        if g.get("conversation"):
+            title = c.execute("SELECT title FROM conversations WHERE id=?", (g["conversation"],)).fetchone()
+            if title:
+                g["conversation_title"] = title[0]
     return {
-        "locations": visible(c, pid, binding),
+        "locations": locations,
         "pending": pending,
         "chat_mode": ai_permissions.display(c)["chat_mode"],
         "ai_files": access.policy(binding),

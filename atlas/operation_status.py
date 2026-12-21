@@ -26,6 +26,10 @@ def _probe(command):
             tokens = tokens[index+1:]
         if not tokens:
             return None
+        if (tokens[0] in ("ls", "/bin/ls") and len(tokens) > 1
+                and re.fullmatch(r"-[aldA]*d[aldA]*", tokens[1])
+                and not any(ch in command for ch in "\n\r`$;&|<>")):
+            return "ls"
         if tokens[0] in _CHECK:
             return tokens[0]
         if tokens[:2] in (["command", "-v"], ["command", "-V"]):
@@ -52,11 +56,32 @@ def _probe(command):
 
 
 def annotate(entry, result, failures):
+    if (entry["kind"] == "tool_error" and entry.get("name") in
+            ("git_workspace","forge_request","online_request","site_browser","read_web_page")
+            and entry.get("error") in ("Sign in again in Accounts & websites.",
+                                       "Connect this website in Accounts & websites before using its browser session.")):
+        entry.pop("error")
+        entry.update(outcome="authentication", auth_hint="login")
+        return
+    if (entry.get("name") == "git_workspace" and entry["kind"] == "tool_error"
+            and entry.get("error") == "Open the repository root or initialize it first"):
+        # Old releases reported a missing repository as a tool exception.
+        entry.pop("error")
+        entry["outcome"] = "not_repository"
+        return
     if not isinstance(result, dict) or entry["kind"] != "tool":
         return
     name = entry["name"]
-    if name in ("git_workspace", "forge_request", "online_request"):
+    if name in ("git_workspace", "forge_request", "online_request", "site_browser", "atlas_ui") or (
+            name == "read_web_page" and result.get("service") == "browser"):
         entry.update(action=result.get("action"), service=result.get("service"), target=result.get("target"))
+        if name == "git_workspace" and result.get("status") == "not_repository":
+            entry["outcome"] = "not_repository"
+            return
+        if result.get("http") == 401 or result.get("loginRequired") or result.get("authorization") == "Reconnect the account in Accounts & websites.":
+            entry["outcome"] = "authentication"
+            entry["auth_hint"] = result.get("authentication") or "login"
+            return
     if result.get("status") == "declined":
         entry["outcome"] = "declined"
         return
@@ -73,6 +98,14 @@ def annotate(entry, result, failures):
     if code:
         output = str(result.get("output") or "")
         entry["error"] = "exit " + str(code)
+        if probe == "ls":
+            if (code in (1, 2) and not result.get("interrupted") and not result.get("truncated")
+                    and output.strip() and all(re.fullmatch(r"(?:/bin/)?ls: .+: No such file or directory", line)
+                                               for line in output.strip().splitlines())):
+                entry.pop("error")
+                entry["outcome"] = "empty"
+                return
+            probe = None
         if probe and code == 1 and not result.get("interrupted"):
             entry["outcome"] = "check"
         if probe in ("rg", "grep") and code == 1 and not output.strip():

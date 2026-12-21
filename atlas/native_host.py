@@ -86,6 +86,9 @@ class Channel:
                         prompted = bool(activity)
                         self.send({"event": "activity", "busy": bool(activity),
                                    "owned": owned, "activity": activity})
+                    elif reply.get("event") == "site-transfer":
+                        from .site_transfers import native_progress
+                        native_progress(reply)
                     elif reply.get("event") == "detach":
                         if owned and reply.get("quit") is True:
                             quit = True

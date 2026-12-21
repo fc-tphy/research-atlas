@@ -33,7 +33,7 @@ WRITE = {
     **agent_authority.TOOLS,
     "request_file_download": (
         "Download a public HTTPS file (including a portable engine or installer) to a location the user chooses. "
-        "Atlas shows the URL and asks for a one-time Save As. Wait for the receipt.",
+        "Atlas asks for a save location unless an existing grant matches this download. Wait for the receipt.",
         {"url": "string", "filename": "string"},
     ),
     "create_project_folder": (
@@ -70,10 +70,11 @@ def call(c, snapshot, name, payload):
         from . import research_locations
 
         result = space.state(c, pid, ai=True)
+        location_binding = research_locations.snapshot_binding(c, snapshot) if snapshot.get("module_chat") else b
         return {
             **({"work_state": "current-screen:work"} if snapshot.get("screen_client") else {}),
             "authorized_locations": [{k: g[k] for k in ("path", "mode", "scope")} for g in
-                                     research_locations.visible(c, pid, b) if not g["used"]],
+                                     research_locations.visible(c, pid, location_binding) if not g["used"]],
             "default_file_access": access.policy(b)["default"],
             "can_run_commands": access.visible(access.policy(b), "", True),
             **{

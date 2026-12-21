@@ -51,7 +51,11 @@ def waiting_for_model(c):
 
 def background_options(c):
     values = defaults(c)
-    return {"model": values["background_model"], "effort": values["background_effort"]}
+    effort = values["background_effort"]
+    if effort:
+        from . import model_connections
+        effort = _supported_depth(c, model_connections.definition(c, values["background_connection"]), values)
+    return {"model": values["background_model"], "effort": effort}
 
 
 def _supported_depth(c, conn, values):
@@ -60,14 +64,8 @@ def _supported_depth(c, conn, values):
     effort = values.get("background_effort", "")
     if not effort:
         return ""
-    options = model_connections.catalog(c, conn)
-    selected = values.get("background_model") or options["default"]
-    entry = next((m for m in options["items"] if m["id"] == selected), None)
-    if entry and (entry["efforts"] or entry.get("effort_source") or "enabled_models" in conn) and effort not in entry["efforts"]:
-        return ""
-    if not entry and effort not in EFFORTS:
-        return ""
-    return effort
+    allowed = model_connections.effort_choices(c, conn, values.get("background_model"))
+    return effort if effort in allowed else ""
 
 
 def sync_queued_analysis(c, job_id=None):

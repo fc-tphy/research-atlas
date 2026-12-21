@@ -14,7 +14,7 @@ PARAMETERS = {
                "generationConfig.thinkingConfig.thinkingBudget"),
     "ollama": ("think",),
 }
-FIELDS = ("efforts", "effort_labels", "effort", "effort_values", "effort_parameter", "effort_source")
+FIELDS = ("efforts", "effort_labels", "effort", "effort_values", "effort_parameter", "effort_source", "effort_evidence")
 LEVEL_KEYS = (
     "supportedReasoningEfforts", "supported_reasoning_efforts", "supportedEffortLevels",
     "supported_effort_levels", "supported_reasoning_levels", "supportedReasoningLevels",
@@ -110,6 +110,13 @@ def _field(container, path):
 
 
 def advertised(raw, protocol, endpoint=""):
+    info = _advertised(raw, protocol, endpoint)
+    if info is not None:
+        info["effort_evidence"] = "model"
+    return info
+
+
+def _advertised(raw, protocol, endpoint):
     if not isinstance(raw, dict):
         return None
     default = (raw.get("defaultReasoningEffort") or raw.get("default_reasoning_effort")
@@ -168,6 +175,7 @@ def advertised(raw, protocol, endpoint=""):
 # https://developers.openai.com/api/docs/guides/reasoning
 OPENAI_BASE = "https://api.openai.com/v1"
 OPENAI_DOCS = "https://developers.openai.com/api/docs/models/"
+_REQUEST_ENUM = frozenset(("none", "minimal", "low", "medium", "high", "xhigh", "max"))
 GOOGLE_DOCS = "https://aistudio.google.com/docs/thinking"
 GOOGLE_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _OFFLINE = {
@@ -260,6 +268,8 @@ def documented(conn, name):
     protocol = conn["protocol"]
     if protocol in ("openai", "responses") and endpoint == OPENAI_BASE and name in _OFFLINE:
         choices, default = _OFFLINE[name]
+        if protocol == "responses" and name == "gpt-6.3-astra":
+            choices = [*choices, "max"]
         result = _build(protocol, choices, default=default)
     elif (name in ("deepseek-flash", "deepseek-v4-pro") and (
             protocol == "openai" and endpoint in ("https://api.deepseek.com", "https://api.deepseek.com/v1") or
@@ -282,6 +292,35 @@ def documented(conn, name):
     else:
         return dict(UNKNOWN)
     return {**result, "effort_source": "documented"}
+
+
+def repair_cached_controls(conn, entry):
+    """Discard the protocol-wide enum saved by older invalid-value probes.
+
+    The Responses endpoint validates its request shape before looking up a model.
+    This applies to old snapshots only, never a manual override or a custom URL.
+    """
+    if (conn["protocol"] not in ("openai", "responses")
+            or conn.get("url", "").rstrip("/") != OPENAI_BASE
+            or entry.get("effort_source") != "provider" or entry.get("effort_override")
+            or entry.get("effort_evidence")
+            or entry.get("effort") or entry.get("effort_values")
+            or frozenset(entry.get("efforts") or ()) != _REQUEST_ENUM
+            or any(k != v for k, v in (entry.get("effort_labels") or {}).items())):
+        return False
+    for key in (*FIELDS, "effort_checked_at"):
+        entry.pop(key, None)
+    entry.update(documented(conn, entry["id"]))
+    return True
+
+
+def probe_controls(payload, protocol):
+    """A generic OpenAI-compatible request enum is not evidence for a model."""
+    result = from_validation(payload, protocol)
+    if (result and protocol in ("openai", "responses")
+            and frozenset(result["efforts"]) == _REQUEST_ENUM):
+        return None
+    return result
 
 
 def from_validation(payload, protocol):

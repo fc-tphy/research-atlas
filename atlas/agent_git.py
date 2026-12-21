@@ -163,8 +163,15 @@ def plan(c, s, action, data):
     remotes, local_identity = {}, {}
     if action == "init":
         require(not os.path.lexists(git), "A repository already exists here")
+    elif action in READ and not os.path.lexists(git):
+        return {"observation": {
+            "status": "not_repository", "service": "git", "action": action, "target": str(root),
+            "message": "No .git in this folder. No Git command ran. Only initialize if explicitly requested. "
+                       "Do not repeat this check with a shell. For a website, check site_browser accounts.",
+        }}
     else:
-        require(git.is_dir() and not git.is_symlink(), "Open the repository root or initialize it first")
+        require(os.path.lexists(git), "This folder is not a Git repository. Select a repository before making changes.")
+        require(git.is_dir() and not git.is_symlink(), "Use a standalone repository without linked Git metadata")
         remotes, local_identity = _config(exe, git)
     branch = data.get("branch")
     paths = data.get("paths", [])
@@ -262,7 +269,7 @@ def _network(url, auth, env, scratch):
         env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.curloptResolve",
                    GIT_CONFIG_VALUE_0=f"{loc.hostname}:{loc.port or 443}:{ip}")
         if auth["auth"] == "git-token":
-            token = base64.b64encode(("oauth2:" + auth["secret"]).encode()).decode()
+            token = base64.b64encode((auth.get("username", "oauth2") + ":" + auth["secret"]).encode()).decode()
             env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="http.extraHeader",
                        GIT_CONFIG_VALUE_1="Authorization: Basic " + token)
     else:

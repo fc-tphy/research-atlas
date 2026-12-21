@@ -256,7 +256,8 @@ def project_action(p: dict):
 def pack_locations(c, snapshot, contents, missing, include_external):
     """A restored project must never silently acquire a path on the old host."""
     snapshot.execute("""DELETE FROM settings WHERE key GLOB 'research.location.*'
-                      OR key GLOB 'research.folder.*' OR key GLOB 'research.access-grant.*'
+                      OR key GLOB 'research.folder.*' OR key GLOB 'chat.consent.*' OR key GLOB 'research.access-grant.*'
+                      OR key GLOB 'chat.site-account.*'
                       OR key GLOB 'research.project.*' OR key GLOB 'storage.detached.*'""")
     for row in project_rows(c):
         if row["detached"]:
@@ -312,7 +313,7 @@ def restore_locations(c, stage, target):
                 break
     c.execute("""DELETE FROM settings WHERE key GLOB 'research.location.*'
                  OR key GLOB 'research.project.*' OR key GLOB 'research.folder.*'
-                 OR key GLOB 'research.access-grant.*'""")
+                 OR key GLOB 'chat.consent.*' OR key GLOB 'research.access-grant.*' OR key GLOB 'chat.site-account.*'""")
     for key, raw in c.execute("SELECT key,value FROM settings WHERE key GLOB 'storage.research.*'").fetchall():
         ident = key[len("storage.research."):]
         b = json.loads(raw)

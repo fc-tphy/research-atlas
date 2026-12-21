@@ -298,6 +298,10 @@ def catalog(c, conn, manage=False):
     if conn["protocol"] not in CLI_PROTOCOLS:
         from . import model_efforts
         for name, item in entries.items():
+            if model_efforts.repair_cached_controls(conn, item):
+                if enabled is None or name in enabled:
+                    needs_detection = True
+                continue
             # Previous releases filled in unlabelled choices based on model-name patterns.
             legacy = (not item.get("effort_source") and not item.get("manual")
                       and item.get("effort_labels") == {} and conn["protocol"] in ("openai", "google"))
@@ -321,6 +325,23 @@ def catalog(c, conn, manage=False):
     return result
 
 
+def effort_choices(c, conn, model):
+    """Use the same active catalog for new turns and saved checkpoints."""
+    from . import ai_permissions
+
+    current = catalog(c, conn)
+    name = model or current["default"]
+    entry = next((m for m in current["items"] if m["id"] == name), {})
+    if entry.get("efforts") or entry.get("effort_source") or "enabled_models" in conn:
+        return entry.get("efforts", [])
+    # Legacy unmanaged connections may not yet have a discovery result.
+    return ai_permissions.EFFORTS
+
+
+def same_endpoint(first, second):
+    return all(first.get(k) == second.get(k) for k in ("id", "url", "protocol", "account_revision"))
+
+
 def _membership(items):
     from .model_efforts import FIELDS
     fields = ("label", "manual", "effort_override", *FIELDS)
@@ -342,6 +363,29 @@ def remember_catalog(c, ident, items, timestamp):
         if membership["model_metadata"] != record.get("model_metadata"):
             set_setting(c, "model.connections", {**configs, ident: {**record, **membership}})
     update_pending(c, ident)
+
+
+def correct_efforts(c, conn, model, rejected, controls):
+    """Scope a model's explicit rejection to the unchanged connection and model."""
+    from . import model_efforts
+
+    ident = conn["id"]
+    if ident not in BUILTINS and ident not in setting(c, "model.connections", {}):
+        return
+    current = definition(c, ident)
+    if (not same_endpoint(current, conn)
+            or inactive(current, model) or current.get("model_metadata", {}).get(model, {}).get("effort_override")):
+        return
+    cached = setting(c, catalog_key(ident), {})
+    items = cached.get("items", [])
+    item = next((m for m in items if m["id"] == model), None)
+    if (not item or item.get("effort_source") == "manual" or rejected not in item.get("efforts", [])
+            or rejected in controls["efforts"]):
+        return
+    for key in model_efforts.FIELDS:
+        item.pop(key, None)
+    item.update(controls, effort_evidence="rejection", effort_checked_at=time.time())
+    remember_catalog(c, ident, items, cached.get("time", 0))
 
 
 def _retain_background_choice(c, conn, previous):
@@ -422,6 +466,8 @@ def change_model(c, ident, payload):
         entries.pop(name, None)
     record = {k: conn[k] for k in ("label", "protocol", "url")}
     record.update(cli_fields(conn))
+    if "account_revision" in conn:
+        record["account_revision"] = conn["account_revision"]
     if conn.get("provider"):
         record["provider"] = conn["provider"]
     record.update(_membership(entries.values()))
@@ -503,8 +549,19 @@ def save(c, ident, payload):
     if protocol in PROTOCOLS and provider:
         require(isinstance(provider, str) and re.fullmatch("[a-z0-9-]{1,40}", provider), "模型协议无效")
         record["provider"] = provider
-    config = {"id": ident, **record}
     key = payload.get("api_key")
+    if key is not None:
+        # Retain selected models and explicit user choices, never the previous
+        # account's discovered capabilities. Also fence outstanding network replies.
+        record["account_revision"] = str(time.time_ns())
+        for info in record.get("model_metadata", {}).values():
+            if not info.get("effort_override") and info.get("effort_source") != "manual":
+                from .model_efforts import FIELDS
+                for field in FIELDS:
+                    info.pop(field, None)
+    elif "account_revision" in old:
+        record["account_revision"] = old["account_revision"]
+    config = {"id": ident, **record}
     if key is not None:
         require(
             protocol in PROTOCOLS
