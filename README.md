@@ -26,7 +26,7 @@ Drop a PDF into **Library**. Mark a result and cite it in a note. In **Research*
 - **Bring your own AI.** Connect a local CLI, a model API or Ollama. Select the chat model by workspace and the background model separately. Attach multiple files, passages or PDF regions, follow tool activity and review requests in chat. Available controls depend on the provider.
 - **Choose what to share.** Configure document access, file permissions and connected website accounts. With approval, a compatible agent can work on project files, run tools, interact with Atlas, use Git or operate supported web pages. Remote model services receive the context you allow.
 - **Manage background work.** Inspect downloads, document processing, analysis, builds and chat tasks. Review failures, usage and cleanup settings. Automatic paper analysis is optional.
-- **Personalize and back up.** Choose English or Chinese, adjust fonts, icons, PDF paper and themes, and manage library locations, original-file inventories and backups. You can use the native Mac sharing menu for files.
+- **Personalize and back up.** Choose English or Chinese, adjust fonts, icons, PDF paper and themes, and manage library locations, original-file inventories and backups. The running app’s Dock icon follows the active theme. Day and Eye comfort use the black hole, Night uses the white hole, and System follows macOS. You can use the native Mac sharing menu for files.
 
 ### Install on Mac
 
@@ -37,7 +37,7 @@ The [test build](https://github.com/fc-tphy/research-atlas/releases) targets **A
 3. Check for `OK`. Open the disk image and drag **Research Atlas** into **Applications**. If macOS blocks launch, verify the source before following [Apple's guidance](https://support.apple.com/en-us/102445).
 
 ```sh
-shasum -a 256 -c Research-Atlas-1.6.123-arm64.dmg.sha256
+shasum -a 256 -c Research-Atlas-1.6.124-arm64.dmg.sha256
 ```
 
 Reading, local notes and basic editing work without AI. Bring the interpreters, compilers, TeX distribution or server access you need for your projects. Some tools require a separate license or account. See the [user guide](docs/guide.md) for setup, data locations, backups and troubleshooting.
@@ -66,7 +66,7 @@ Research Atlas 是一款科研桌面工作台，把读文献、跑计算、写�
 - **模型与连接**　接入本机 CLI、模型 API 或 Ollama。各工作区可自行选择对话模型，后台任务单独设置。支持发送多个附件、文字选段和 PDF 区域，在对话中查看进度和操作请求。可选功能以具体连接为准。
 - **权限与账号**　管理文献可见范围、文件读写权限和网站账号。经授权，支持相应工具的 AI 可处理项目文件、运行程序、操作 Atlas 界面、使用 Git 或与网页交互。获准使用的内容可能发送到所选的远程模型服务。
 - **任务与用量**　查看下载、文档处理、文献分析、编译和对话任务，处理失败项，查看用量，设置记录清理。自动分析文献可以关闭。
-- **外观与数据**　切换中英文、字体、图标大小、PDF 纸张和主题，管理资料库位置、原件清单与备份。Mac 版可以从右键菜单分享文件。
+- **外观与数据**　切换中英文、字体、图标大小、PDF 纸张和主题，管理资料库位置、原件清单与备份。Mac 版运行时，Dock 图标随外观切换。白天和护眼显示黑洞，黑夜显示白洞，选择「跟随系统」可同步 macOS 的明暗变化。右键点击文件可使用系统分享菜单。
 
 ### 安装 Mac 版
 
@@ -77,7 +77,7 @@ Research Atlas 是一款科研桌面工作台，把读文献、跑计算、写�
 3. 确认结果为 `OK`，打开磁盘映像，把 **Research Atlas** 拖到「应用程序」。若系统阻止打开，请先确认下载来源，再参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
 
 ```sh
-shasum -a 256 -c Research-Atlas-1.6.123-arm64.dmg.sha256
+shasum -a 256 -c Research-Atlas-1.6.124-arm64.dmg.sha256
 ```
 
 阅读、本地笔记和基本编辑无需 AI 账号。计算和编译需按项目准备相应的解释器、编译器、TeX 发行版或服务器环境，部分引擎需要单独的许可。详见[中文操作手册](docs/guide.zh-CN.md)。
