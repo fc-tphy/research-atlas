@@ -99,15 +99,12 @@ def asar(resources):
     return {"Resources/app.asar": {"algorithm": "SHA256", "hash": hashlib.sha256(header).hexdigest()}}
 
 
-def branding(contents, stage):
+def branding(contents):
     res = contents / "Resources"
     (res / "default_app.asar").unlink()
     (res / "electron.icns").unlink()
-    iconset = stage / "Atlas.iconset"
-    iconset.mkdir()
-    compile_objc(HERE / "Icon.m", stage / "Icon", "AppKit")
-    run(stage / "Icon", iconset)
-    run("/usr/bin/iconutil", "-c", "icns", "-o", res / "Atlas.icns", iconset)
+    for name in ("Atlas.icns", "AtlasNight.icns"):
+        shutil.copyfile(HERE / name, res / name)
     fw = contents / "Frameworks"
     binary = fw / "Electron Framework.framework/Versions/A/Electron Framework"
     wire = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX" + bytes([1, 9])
@@ -195,7 +192,7 @@ def populate(stage, archives):
     app = stage / APP.name
     (stage / "Electron.app").rename(app)
     resources = app / "Contents/Resources"
-    branding(app / "Contents", stage)
+    branding(app / "Contents")
     shutil.copyfile(copying, resources / copying.name)
     shutil.copyfile(HERE / "ThirdParty.md", resources / "ThirdParty.md")
     for name in ("Inter-OFL.txt", "Noto-OFL.txt"):

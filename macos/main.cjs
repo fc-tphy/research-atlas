@@ -208,6 +208,12 @@ function trusted(url) {
 function external(url) {
   if (/^(?:https?:\/\/|mailto:)/i.test(url)) shell.openExternal(url).catch(()=>{})
 }
+ipcMain.handle('atlas-app-icon',(event,variant)=>{
+  if (!main || main.isDestroyed() || (variant!=='day' && variant!=='night')) return false
+  const wc=main.webContents
+  if (event.sender!==wc || event.senderFrame!==wc.mainFrame || !trusted(wc.getURL())) return false
+  return native.setAppIcon(variant==='night')
+})
 ipcMain.on('atlas-paste',event=>{
   if (!main || main.isDestroyed() || !main.isFocused()) return
   const wc=main.webContents

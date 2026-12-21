@@ -4,6 +4,7 @@
 #import "../atlas/share_picker.m"
 #import <node_api.h>
 #import "WorkspaceWindow.h"
+#import "Icon.m"
 
 static SharePicker *activePicker;
 
@@ -126,6 +127,7 @@ static napi_value setupWindow(napi_env env, napi_callback_info info) {
 
 static napi_value init(napi_env env, napi_value exports) {
     napi_property_descriptor api[] = {
+        {"setAppIcon", NULL, AtlasSetIcon, NULL, NULL, NULL, napi_default, NULL},
         {"setupWindow", NULL, setupWindow, NULL, NULL, NULL, napi_default, NULL},
         {"share", NULL, share, NULL, NULL, NULL, napi_default, NULL},
         {"fonts", NULL, fonts, NULL, NULL, NULL, napi_default, NULL}
