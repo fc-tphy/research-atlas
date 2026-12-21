@@ -1,0 +1,153 @@
+.reading-groups-popover {
+  position: fixed; z-index: 120; box-sizing: border-box;
+  width: min(300px, calc(100vw - 16px)); max-width: calc(100vw - 16px);
+  max-height: min(440px, calc(100dvh - 16px)); overflow: hidden;
+  display: flex; flex-direction: column; gap: 3px; padding: 5px 8px 14px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 7px; box-shadow: 0 4px 18px #0003;
+  font: 400 var(--hint-size)/1.45 var(--body);
+}
+.reading-groups-popover[data-sized] { max-height: calc(100dvh - 16px); }
+.reading-groups-popover header { display: flex; align-items: center; gap: 6px; }
+.reading-groups-popover header strong {
+  flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-weight: 600; font-size: var(--meta-size);
+}
+.reading-groups-popover header button {
+  display: grid; place-items: center; width: 23px; height: 23px;
+  background: transparent; border: 0; color: var(--soft); padding: 0;
+}
+.reading-groups-popover :is(input, select, button) { font: inherit; }
+.reading-groups-popover .reading-groups :is(input, select, form button) {
+  min-height: 25px; height: auto; padding: 2px 5px;
+}
+.reading-groups { display: grid; gap: 3px; min-width: 0; }
+.reading-groups form, .reading-group li { display: flex; align-items: center; gap: 5px; }
+.reading-groups form > input { min-width: 0; flex: 1; }
+.reading-groups form > button { flex: none; }
+.reading-group { border-top: 1px solid var(--line); }
+.reading-group summary {
+  list-style: none; display: flex; align-items: center; gap: 5px;
+  padding: 6px 1px; cursor: pointer; font-weight: 550;
+}
+.reading-group summary::-webkit-details-marker { display: none; }
+.reading-group[open] summary > svg { transform: rotate(90deg); }
+.reading-group summary > span, .reading-group li > span {
+  flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.reading-group small, .reading-group summary > svg { color: var(--soft); }
+.reading-groups-popover i[data-group-color] { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--group-color); }
+.reading-groups-popover .single-group { border-top: 0; }
+.single-group .reading-group-editor { padding-inline-start: 0; }
+.reading-group-editor { display: grid; gap: 4px; padding: 0 0 5px 11px; }
+.reading-group-editor select { min-width: 0; max-width: 100%; }
+.reading-group li button {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: transparent; border: 0; color: var(--soft);
+}
+.reading-group li button:hover { color: var(--ink); }
+.reading-group ul { margin: 0; padding: 0; list-style: none; }
+.reading-group li { padding: 0; }
+
+.reading-groups-popover .reading-groups {
+  overflow: auto; overflow-x: hidden; min-height: 0; align-content: start;
+  grid-template-columns: minmax(0, 1fr); scrollbar-width: thin;
+}
+.reading-group, .reading-group-editor, .reading-group li, .reading-group li > span, .reading-group summary > span { min-width: 0; }
+.reading-group-editor { grid-template-columns: minmax(0, 1fr); }
+.reading-group-editor > select { width: 100%; text-overflow: ellipsis; }
+.reading-groups-popover .group-size-grip {
+  position: absolute; bottom: 0; right: 0; width: 15px; height: 15px;
+  display: grid; place-items: center; padding: 0; color: var(--soft); opacity: .65;
+  background: transparent; border: 0; cursor: nwse-resize; touch-action: none;
+}
+.group-size-grip:is(:hover, :focus-visible) { opacity: 1; }
+
+[data-group-color="sage"] { --group-color: #4d9e72; }
+[data-group-color="blue"] { --group-color: #5489da; }
+[data-group-color="amber"] { --group-color: #ce9e23; }
+[data-group-color="rose"] { --group-color: #da79a7; }
+[data-group-color="violet"] { --group-color: #9880d6; }
+[data-group-color="cyan"] { --group-color: #37a4b1; }
+[data-group-color="coral"] { --group-color: #d46055; }
+[data-group-color="orange"] { --group-color: #db863b; }
+[data-group-color="grey"] { --group-color: #85909d; }
+
+/* Keep the chip, its underline and the member labels on one continuous rail. */
+:is(.tab-strip, .rs-tab-scroll) > button.atlas-group[data-group] {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; min-width: 28px; max-width: min(120px, 25%); align-self: stretch;
+  padding: 0 4px; border: 0; background: transparent; border-radius: 0;
+  font: 550 var(--hint-size)/1.4 var(--body); cursor: pointer;
+  user-select: none; -webkit-user-select: none; touch-action: pan-x pinch-zoom;
+}
+.atlas-group .group-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 0; gap: 4px; height: max(20px, var(--hint-line)); border-radius: 5px; padding: 0 6px;
+  background: color-mix(in srgb, var(--group-color) 24%, var(--surface));
+  color: color-mix(in srgb, var(--group-color) 27%, var(--ink));
+}
+.group-chip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-chip small { font: inherit; font-variant-numeric: tabular-nums; opacity: .78; }
+.atlas-group .group-chip[data-empty] { padding: 0 4px; background: transparent; }
+.group-chip[data-empty]::before {
+  content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--group-color); flex: none;
+}
+.atlas-group:hover .group-chip, .atlas-group[data-current="true"] .group-chip {
+  outline: 1px solid color-mix(in srgb,var(--group-color) 75%, transparent);
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.atlas-group[aria-expanded=true], .rs-tab[data-group-color], .read-tab[data-group-color]) {
+  box-shadow: inset 0 -2px var(--group-color);
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.rs-tab,.read-tab)[data-group-color] {
+  background: color-mix(in srgb,var(--group-color) 6%,transparent);
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.rs-tab,.read-tab)[data-group-color] > button:first-child {
+  color: color-mix(in srgb, var(--group-color) 34%, var(--ink));
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.rs-tab,.read-tab)[data-group-color]:hover {
+  background: color-mix(in srgb,var(--group-color) 10%,transparent);
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.rs-tab.active,.read-tab.current)[data-group-color] {
+  background: color-mix(in srgb,var(--group-color) 16%,var(--surface));
+}
+:is(.rs-tab-scroll,.tab-strip) > :is(.rs-tab,.read-tab)[data-picked="true"] {
+  outline: 1px solid var(--green); outline-offset: -2px; border-radius: 4px;
+  background-color: var(--mint);
+}
+.resource-menu > button[aria-haspopup="menu"], .resource-menu.group-choices > button {
+  display: flex; align-items: center; gap: 8px;
+}
+.resource-menu [aria-haspopup="menu"] > svg { margin-inline-start: auto; }
+.resource-menu > button[aria-expanded=true] { background: var(--mint); }
+.resource-menu.group-choices { min-width: min(175px, 84vw); max-width: min(255px, 88vw); }
+.group-choices button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-choices i {
+  width: 10px; height: 10px; margin: 0 2px; flex: none; border-radius: 50%; background: var(--group-color);
+}
+.group-choices button:first-child { border-bottom: 1px solid var(--line); }
+.group-colors { display:flex; align-items:center; justify-content:space-between; padding: 4px 2px; }
+.group-colors button {
+  width: 19px; height: 19px; padding: 0; display:grid; place-items:center; border:0;
+  border-radius:50%; background:var(--group-color); color: #fff; flex:none;
+}
+.group-colors button:is(:hover,[aria-pressed=true]) { outline:1.5px solid var(--group-color); outline-offset:2px; }
+.reading-group-editor .group-action {
+  display:flex; align-items:center; gap:8px; padding:4px 5px;
+  background:transparent; border:none; color:var(--ink); border-radius:4px;
+}
+.reading-group-editor .group-action:hover, .reading-group summary:hover { background:var(--mint); }
+.reading-group-editor .group-danger { color:var(--danger); }
+.reading-group-editor ul { max-height:94px; overflow:auto; scrollbar-width:thin; }
+.reading-group-editor li button { padding:4px; flex:none; }
+.reading-group-editor li button:hover { background:var(--mint); border-radius:4px; }
+.group-section { padding:7px 2px 2px; color:var(--soft); }
+.group-confirm { display:flex; flex-wrap:wrap; gap:5px; justify-content:flex-end; padding:4px; }
+.group-confirm span { flex-basis:100%; }
+
+.reading-group-editor li button.group-member {
+  flex: 1; display: block; text-align: start; padding: 2px 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  color: var(--ink);
+}
+.reading-tabs-actions > [data-manage-groups] { width: 28px; height: 28px; flex:none; }

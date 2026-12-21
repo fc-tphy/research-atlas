@@ -1,0 +1,176 @@
+/* The same metrics apply in all three local workspaces, including focus mode. */
+:is(.rs-tree, .wa-tree, .ex-sidebar) .workspace-explorer-head {
+  display: flex;
+  flex: 0 0 var(--tab-bar-height);
+  min-width: 0;
+  min-height: var(--tab-bar-height);
+  align-items: center;
+  padding: 0 6px 0 8px;
+  gap: 1px;
+  border-bottom: 1px solid var(--line);
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar) .workspace-explorer-head button.rs-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 24px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--soft);
+  background: transparent;
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar)
+  .workspace-explorer-head
+  button.rs-icon:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar)
+  .workspace-explorer-head
+  button.rs-icon
+  svg {
+  width: 14px;
+  height: 14px;
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar) .workspace-explorer-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  min-width: 0;
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar) .workspace-explorer-filter input {
+  height: 25px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--meta-size);
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar) nav.workspace-explorer-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  min-width: 0;
+  padding: 5px 4px;
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar)
+  nav.workspace-explorer-list
+  button.workspace-tree-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  gap: 5px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding-block: 0;
+  padding-inline-end: 6px;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--ink);
+  font-size: var(--meta-size);
+  font-weight: var(--tree-weight);
+  line-height: 1.3;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* Keep the full tree keyboard-accessible and its scroll extent unchanged. */
+.workspace-explorer-list button.workspace-tree-row:nth-child(n + 45) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: 26px;
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar)
+  .workspace-explorer-list
+  button.workspace-tree-row:is(:hover, :focus-visible) {
+  background: var(--surface);
+}
+:is(.rs-tree, .wa-tree, .ex-sidebar)
+  .workspace-explorer-list
+  button.workspace-tree-row:is([aria-selected="true"], .drop-target) {
+  background: var(--mint);
+  color: var(--selected-ink);
+}
+.workspace-explorer-list .workspace-tree-row [data-folder-label] {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-explorer-list
+  .workspace-tree-row:is(.current-file, .selected)
+  [data-folder-label] {
+  font-weight: 600;
+}
+.workspace-explorer-list
+  .workspace-tree-row
+  span:is(.rs-indent, .rs-disclosure) {
+  display: grid;
+  place-items: center;
+  flex: 0 0 14px;
+  width: 14px;
+  min-width: 14px;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+}
+.workspace-explorer-list button.workspace-tree-row > svg.lucide {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.workspace-explorer-list
+  button.workspace-tree-row
+  span.rs-disclosure
+  svg.lucide {
+  width: 12px;
+  height: 12px;
+}
+.workspace-explorer-list .workspace-tree-row small {
+  color: var(--soft);
+  font-size: var(--hint-size);
+  font-weight: 400;
+}
+.workspace-explorer-list .workspace-edit.rs-inline-rename {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+.workspace-edit.rs-inline-rename > input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 25px;
+  font-size: var(--meta-size);
+}
+.workspace-edit.rs-inline-rename label input {
+  width: 13px;
+}
+.workspace-edit.rs-inline-rename button {
+  flex: none;
+  width: 18px;
+  min-width: 0;
+  padding: 1px;
+}
+.workspace-explorer-list .workspace-tree-row .ex-attachment-count {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.workspace-explorer-list .workspace-tree-row .ex-attachment-count svg {
+  width: 11px;
+  height: 11px;
+}

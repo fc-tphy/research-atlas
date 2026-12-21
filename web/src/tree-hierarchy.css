@@ -1,0 +1,61 @@
+/* All file and collection trees share a visual baseline. The guide occupies
+   only the indent, outside the disclosure button and the draggable label. */
+[data-tree-depth] {
+  position: relative;
+  --drop-indent: calc(var(--tree-indent, 0px) + 3px);
+  --tree-weight: 400;
+  --tree-guide: color-mix(in srgb, var(--ink) 21%, transparent);
+}
+[data-tree-depth="0"] {
+  --tree-weight: 650;
+}
+[data-tree-depth="1"]:is([aria-expanded], .pc-folder, .rs-grant-row) {
+  --tree-weight: 550;
+}
+[data-tree-depth]:not([data-tree-depth="0"], [data-folder-placement], [data-drop]) {
+  --tree-ancestor: color-mix(in srgb, var(--ink) 14%, transparent);
+
+  &::before, &::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset-inline-start: calc(var(--tree-indent) - 8px);
+    background-color: var(--tree-guide);
+  }
+  &::before {
+    top: -1px;
+    bottom: -1px;
+    width: 1px;
+    box-shadow: var(--tree-trunks);
+  }
+  &:not(:has(+ [data-tree-depth]:not([data-tree-depth="0"])))::before {
+    bottom: 50%;
+  }
+  &::after {
+    top: 50%;
+    height: 1px;
+    width: 7px;
+  }
+  &.tree-row:has(> span:first-child)::after {
+    width: 16px;
+  }
+}
+[data-tree-depth]:is(.current, .selected, [aria-selected="true"], [data-active="true"]) {
+  --tree-guide: color-mix(in srgb, var(--green) 66%, transparent);
+  --tree-weight: 600;
+}
+[data-tree-depth="0"]:is(.current, .selected, [aria-selected="true"], [data-active="true"]) {
+  --tree-weight: 700;
+}
+[data-tree-depth] :is([data-folder-label], .wa-ell),
+[data-tree-depth]:is(.pc-scheme, .pc-folder, .lf-folder, .rs-grant-row) button > span,
+[data-tree-depth].wa-root .wa-grow {
+  font-weight: var(--tree-weight);
+}
+[data-tree-depth="0"] :is(.tree-chevron svg, .lucide-folder, .lucide-folder-open, .lucide-layers) {
+  color: var(--green);
+}
+[data-tree-depth]:not([data-tree-depth="0"]):not(:hover, :focus-within, .current, .selected, [aria-selected="true"], [data-active="true"])
+  :is(.tree-name, .pc-folder button > span, .lf-folder button > span, .permission-folder > span) {
+  color: color-mix(in srgb, var(--ink) 79%, var(--muted));
+}

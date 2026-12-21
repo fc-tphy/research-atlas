@@ -1,0 +1,176 @@
+.wl-figure,
+.wl-widget {
+  max-width: 790px;
+  min-width: 0;
+  margin: 5px auto;
+  font: 12px/1.4 var(--ui, system-ui);
+  font-variant-numeric: tabular-nums;
+}
+.wl-figure {
+  isolation: isolate;
+}
+.wl-figure canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border-radius: 6px;
+  outline: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  outline-offset: -1px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.wl-figure canvas:active {
+  cursor: grabbing;
+}
+.wl-figure canvas:focus-visible {
+  outline: 2px solid var(--green);
+}
+.wl-figure-tools,
+.wl-control,
+.wl-widget-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wl-figure-tools {
+  margin-top: 2px;
+  color: var(--soft);
+}
+.wl-figure-tools span,
+.wl-control > span {
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.wl-figure-tools span {
+  margin-right: auto;
+  padding-left: 3px;
+  font-size: 11px;
+}
+.wl-figure-tools button,
+.wl-controls button {
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 24px;
+  height: 24px;
+  width: 24px;
+  border-radius: 5px;
+  padding: 0;
+  border: 0;
+  color: var(--soft);
+  background: transparent;
+}
+.wl-figure-tools button:hover,
+.wl-controls button:hover {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+.wl-figure-tools svg,
+.wl-controls svg {
+  width: 14px;
+  height: 14px;
+}
+.wl-controls {
+  container-type: inline-size;
+  margin: 2px auto 10px;
+  border-radius: 8px;
+  padding: 6px 36px 6px 10px;
+  position: relative;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+.wl-control {
+  gap: 8px;
+  min-height: 30px;
+}
+.wl-control > span {
+  flex: 0 0 min(23%, 120px);
+  font-weight: 520;
+}
+.wl-control input[type="range"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  accent-color: var(--green);
+  background: transparent;
+  min-width: 28px;
+  flex: 1 1 90px;
+  border: none;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.wl-control input[type="checkbox"] {
+  accent-color: var(--green);
+  margin: 0;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.wl-control input[type="number"],
+.wl-control select {
+  background: var(--surface);
+  color: var(--ink);
+  height: 25px;
+  min-height: 0;
+  min-width: 0;
+  max-width: 65%;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  padding: 2px 5px;
+  font: inherit;
+}
+.wl-control input[type="number"] {
+  width: 74px;
+  text-align: center;
+}
+.wl-control input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.wl-control select {
+  width: auto;
+  padding-right: 26px;
+}
+.wl-widget-status {
+  position: absolute;
+  top: 9px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+}
+.wl-pending {
+  color: var(--green);
+  animation: wl-rotate 0.9s linear infinite;
+}
+@keyframes wl-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wl-pending {
+    animation: none;
+  }
+}
+.wl-widget-notice {
+  margin: 4px;
+  color: var(--soft);
+}
+@container (max-width: 290px) {
+  .wl-control {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .wl-control > span {
+    flex: 0 0 100%;
+  }
+  .wl-control input[type="number"] {
+    width: 55px;
+  }
+  .wl-control + .wl-control {
+    margin-top: 6px;
+  }
+}
