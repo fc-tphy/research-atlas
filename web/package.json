@@ -1,6 +1,6 @@
 {
   "name": "research-atlas-web",
-  "version": "1.6.123",
+  "version": "1.6.124",
   "private": true,
   "type": "module",
   "scripts": {
