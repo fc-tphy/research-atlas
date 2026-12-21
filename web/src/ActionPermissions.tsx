@@ -1,585 +1,465 @@
-import React, {useEffect, useState} from "react";
-import {ArrowLeft, FolderOpen, GitBranch, Globe, KeyRound, Pencil, Plus, Trash2} from "lucide-react";
-import {api, type Row} from "./shared";
-import {currentLanguage, t} from "./locale";
+import { ApprovalScope } from "./ApprovalScope";
+import React, { useState } from "react";
+import { GitBranch, Globe, KeyRound, MousePointer2 } from "lucide-react";
+import { api, type Row } from "./shared";
+import { currentLanguage, t } from "./locale";
 
-const l = (en:string, zh:string) => currentLanguage() === "en" ? en : zh;
-const git: Record<string, [string,string]> = {
-  read:["View repository","查看仓库"], write:["Edit local repository","修改本地仓库"],
-  status:["View changes","查看修改"], branches:["List branches","查看分支"], log:["Read history","查看历史"],
-  diff:["Compare changes","查看差异"], conflicts:["List conflicts","查看冲突"], init:["Create local repository","创建本地仓库"],
-  stage:["Stage files","暂存文件"], unstage:["Unstage files","取消暂存"], commit:["Commit staged changes","提交已暂存的修改"],
-  merge:["Merge branch","合并分支"], resolve:["Resolve conflicts","解决冲突"], abort_merge:["Abort merge","中止合并"],
-  create_branch:["Create branch","创建分支"], switch:["Switch branch","切换分支"], delete_branch:["Delete branch","删除分支"],
-  rename_branch:["Rename branch","重命名分支"], remotes:["List remotes","查看远程仓库"], add_remote:["Add remote","添加远程仓库"],
-  push:["Push commits","推送提交"], pull:["Pull changes","拉取并合并"], fetch:["Fetch changes","获取远程更新"],
+const l = (en: string, zh: string) => (currentLanguage() === "en" ? en : zh);
+const git: Record<string, [string, string]> = {
+  read: ["View repository", "查看仓库"],
+  write: ["Edit local repository", "修改本地仓库"],
+  status: ["View changes", "查看修改"],
+  branches: ["List branches", "查看分支"],
+  log: ["Read history", "查看历史"],
+  diff: ["Compare changes", "查看差异"],
+  conflicts: ["List conflicts", "查看冲突"],
+  init: ["Create local repository", "创建本地仓库"],
+  stage: ["Stage files", "暂存文件"],
+  unstage: ["Unstage files", "取消暂存"],
+  commit: ["Commit staged changes", "提交已暂存的修改"],
+  merge: ["Merge branch", "合并分支"],
+  resolve: ["Resolve conflicts", "解决冲突"],
+  abort_merge: ["Abort merge", "中止合并"],
+  create_branch: ["Create branch", "创建分支"],
+  switch: ["Switch branch", "切换分支"],
+  delete_branch: ["Delete branch", "删除分支"],
+  rename_branch: ["Rename branch", "重命名分支"],
+  remotes: ["List remotes", "查看远程仓库"],
+  add_remote: ["Add remote", "添加远程仓库"],
+  push: ["Push commits", "推送提交"],
+  pull: ["Pull changes", "拉取并合并"],
+  fetch: ["Fetch changes", "获取远程更新"],
 };
-const forge:Record<string, [string,string]> = {
-  read:["View issues and requests","查看议题和合并请求"], list:["List","列出"], get:["View","查看"],
-  create:["Create","创建"], update:["Edit","编辑"], close:["Close","关闭"], reopen:["Reopen","重新打开"],
-  merge:["Merge","合并"], comment:["Comment on","评论"], comments:["Read comments on","查看评论"],
-  create_repo:["Create repository","创建远程仓库"],
+const forge: Record<string, [string, string]> = {
+  read: ["View issues and requests", "查看议题和合并请求"],
+  list: ["List", "列出"],
+  get: ["View", "查看"],
+  create: ["Create", "创建"],
+  update: ["Edit", "编辑"],
+  close: ["Close", "关闭"],
+  reopen: ["Reopen", "重新打开"],
+  merge: ["Merge", "合并"],
+  comment: ["Comment on", "评论"],
+  comments: ["Read comments on", "查看评论"],
+  create_repo: ["Create repository", "创建远程仓库"],
 };
-export function actionLabel(kind:string, op:string) {
+export function actionLabel(kind: string, op: string) {
+  if (kind === "interface") {
+    return ({
+      read: l("Read visible controls", "查看可见控件"),
+      navigate: l("Operate workspace controls", "操作工作区控件"),
+      connect_ssh: l("Connect to SSH and open folder", "连接 SSH 并打开文件夹"),
+      click: l("Left-click", "左键单击"),
+      double_click: l("Double-click", "双击"),
+      right_click: l("Right-click", "右键单击"),
+      hover: l("Hover", "悬停"),
+      fill: l("Fill in", "填写内容"),
+      select: l("Select an option", "选择选项"),
+      scroll: l("Scroll", "滚动"),
+      drag: l("Drag", "拖动"),
+    } as Record<string, string>)[op] || op;
+  }
+  if (kind === "browser") {
+    const verb = {
+      open: l("Open and read page", "打开并读取网页"),
+      close: l("Close website window", "关闭网站窗口"),
+      read: l("Read page", "阅读网页"),
+      click: l("Click", "点击控件"),
+      fill: l("Fill in", "填写文字"),
+      append: l("Append text to editor", "在编辑器末尾追加文字"),
+      select: l("Choose an option", "选择下拉选项"),
+      hover: l("Hover over a control", "悬停在控件上"),
+      press: l("Press a key in a control", "在控件内按键"),
+      scroll: l("Scroll", "滚动页面或区域"),
+      drag: l("Drag to a target", "拖放到指定位置"),
+      canvas: l("Interact with canvas", "在画布中点击或拖动"),
+      upload: l("Upload files", "上传文件"),
+      import_zip: l(
+        "Import as a new Overleaf project",
+        "导入为 Overleaf 新项目",
+      ),
+      download: l("Download files", "下载文件"),
+    }[op];
+    return l("Browser", "浏览器") + " · " + (verb || op);
+  }
   const [what, verb] = (op || "").split(".");
   const pair = (kind === "git" ? git : forge)[verb || what];
   const label = pair ? l(...pair) : op;
-  const service = {git:"Git", github:"GitHub", gitlab:"GitLab", web:"HTTPS"}[kind] || kind;
-  return service + " · " + label + (verb ? " " + (what === "issue" ? "Issue" : kind === "gitlab" ? "MR" : "PR") : "");
+  const service =
+    { git: "Git", github: "GitHub", gitlab: "GitLab", web: "HTTPS" }[kind] ||
+    kind;
+  return (
+    service +
+    " · " +
+    label +
+    (verb
+      ? " " + (what === "issue" ? "Issue" : kind === "gitlab" ? "MR" : "PR")
+      : "")
+  );
 }
 
-const credentials:Record<string,string> = {"git-token":"HTTPS · Personal access token",bearer:"Bearer","private-token":"PRIVATE-TOKEN","x-api-key":"X-API-Key"};
-export function ActionRequest({request:r, id, done, fail}: {request:Row; id:string; done:()=>void; fail:(message:string)=>void}) {
+const credentials: Record<string, string> = {
+  "git-token": "HTTPS · Personal access token",
+  bearer: "Bearer",
+  "private-token": "PRIVATE-TOKEN",
+  "x-api-key": "X-API-Key",
+};
+const fileSize = (bytes: number) =>
+  bytes < 1024
+    ? bytes + " B"
+    : bytes < 1048576
+      ? (bytes / 1024).toFixed(1) + " KiB"
+      : (bytes / 1048576).toFixed(1) + " MiB";
+export function ActionRequest({
+  request: r,
+  id,
+  done,
+  fail,
+}: {
+  request: Row;
+  id: string;
+  done: () => void;
+  fail: (message: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [scope, setScope] = useState("once");
   const [auth, setAuth] = useState("none");
   const [token, setToken] = useState("");
   const p = r.preview;
-  const {url,method,commands,index,...details} = p;
-  async function decide(allowed:boolean) {
+  const {
+    url,
+    method,
+    commands,
+    index,
+    file,
+    files,
+    folder,
+    urls,
+    payload,
+    ...details
+  } = p;
+  const projectImport = r.kind === "browser" && r.action === "import_zip";
+  const upload =
+    r.kind === "browser" &&
+    r.account &&
+    (r.action === "upload" || projectImport);
+  const download = r.kind === "browser" && r.account && r.action === "download";
+  const rememberRead =
+    r.kind === "browser" &&
+    r.account?.policy === "ask" &&
+    ["open", "read"].includes(r.action);
+  async function decide(allowed: boolean) {
     if (busy) return;
     setBusy(true);
     try {
-      await api("approvals/"+id+"/action","PUT",allowed? {scope,auth,token:auth==="none"?"":token}:{scope:"decline"});
+      await api(
+        "approvals/" + id + "/action",
+        "PUT",
+        allowed
+          ? {
+              scope,
+              auth,
+              token: auth === "none" ? "" : token,
+            }
+          : { scope: "decline" },
+      );
       setToken("");
       window.dispatchEvent(new Event("atlas:approval-change"));
       done();
-    } catch (e) {fail(e.message);}
-    finally { setBusy(false); }
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
-  return <section className="rs-request action-request">
-    <strong role="status">{r.kind==="git"?<GitBranch size={15}/>:<Globe size={15}/>}{actionLabel(r.kind,r.action)}</strong>
-    <code dir="ltr">{url ? method+" "+url : r.target}</code>
-    <span>{r.reason}</span>
-    {commands && <pre dir="ltr">{commands.join("\n")}</pre>}
-    {Object.keys(details).length>0 && <details open={!!url}>
-      <summary>{url?l("Request data","请求内容"):l("Repository details","仓库详情")}</summary>
-      <pre dir="ltr">{JSON.stringify(details,null,2)}</pre>
-    </details>}
-    {r.auth.length>1 && <>
-      <label><KeyRound size={14}/>{l("Authentication","身份验证")}
-        <select value={auth} disabled={busy} onChange={e=>{setAuth(e.target.value);setToken("");}}>
-          {r.auth.map((k:string)=><option key={k} value={k}>{credentials[k] || l("No token","不使用令牌")}</option>)}
-        </select>
-      </label>
-      {auth!=="none" && <>
-        <input type="password" value={token} onChange={e=>setToken(e.target.value)} disabled={busy}
-          aria-label={l("Access token","访问令牌")} placeholder={l("Access token","访问令牌")} autoComplete="off" spellCheck={false}/>
-        <small>{l("Not saved in chat. Reusable tokens expire when Atlas quits.","令牌不写入对话。重复授权用的令牌在退出 Atlas 后清除。")}</small>
+  return (
+    <section className="rs-request action-request">
+      <strong role="status">
+        {r.kind === "interface" ? <MousePointer2 size={15} /> : r.kind === "git" ? <GitBranch size={15} /> : <Globe size={15} />}
+        {actionLabel(r.kind, r.action)}
+      </strong>
+      <code dir="ltr">
+        {url ? (r.kind === "browser" ? url : method + " " + url) : r.target}
+      </code>
+      <span>{t(r.reason)}</span>
+      {r.kind === "interface" && <>
+        {p.label && <strong>{p.label}</strong>}
+        {p.targetLabel && <span>→ {p.targetLabel}</span>}
+        {(p.deltaX || p.deltaY) && <span>{(p.deltaX || 0) + " px ↔ · " + (p.deltaY || 0) + " px ↕"}</span>}
+        {p.text !== undefined && <code>{p.text || l("Clear field", "清空输入框")}</code>}
+        {p.option && <code>{p.option}</code>}
+        {p.filter && <code>{p.filter}</code>}
+        {r.connection ? <>
+          <code dir="ltr">{l("Port", "端口")} · {r.connection.port || l("SSH settings", "沿用 SSH 设置")}{"\n"}
+            {l("Folder", "目录")} · {r.connection.folder}{"\n"}
+            {r.connection.system} · Python · {r.connection.python || l("Auto", "自动")}</code>
+          <span>{r.connection.ai_read ? l("AI can read this folder.", "允许 AI 读取此远程文件夹。") :
+            l("Folder not shared with AI.", "未向 AI 共享此远程文件夹。")}</span>
+          <small>{l("Only these connection settings. Verify the host and sign in yourself if prompted.",
+            "仅限以上连接设置。首次连接请自行核对主机指纹，并在系统窗口登录。")}</small>
+        </> : <small>{r.action === "read"
+          ? l("Includes visible controls, file names and open connection settings.", "包括可见控件、文件名和已打开的连接设置。")
+          : l("Navigation, search, layout and form fields. Connecting to SSH requires separate permission.",
+              "允许导航、搜索、调整布局和填写表单。连接 SSH 需独立授权。")}</small>}
       </>}
-    </>}
-    {!r.onceOnly && <select aria-label={l("Permission duration","授权期限")} value={scope} disabled={busy} onChange={e=>setScope(e.target.value)}>
-      <option value="once">{t("仅这一次")}</option>
-      <option value="project">{l("Remember for this workspace","在当前工作区记住")}</option>
-      <option value="permanent">{l("Remember across modules","在所有模块记住")}</option>
-    </select>}
-    {scope!=="once" && <small>{l("Allow future requests without asking","后续免确认范围")} · {actionLabel(r.kind,r.access)}<code>{r.target}</code></small>}
-    <div><button type="button" className="rs-request-allow" onClick={()=>decide(true)}
-        disabled={busy || (auth!=="none" && !token.trim())}>{scope==="once"?l("Allow once","允许一次"):l("Allow and remember","允许并记住")}</button>
-      <button type="button" onClick={()=>decide(false)} disabled={busy}>{t("拒绝")}</button></div>
-  </section>;
-}
-
-const ruleModes = () => ({
-  allow: l("Allow", "允许"),
-  ask: l("Ask each time", "每次询问"),
-  block: l("Block", "禁止"),
-});
-const scopeName = (scope: string) =>
-  scope === "project" ? l("This workspace", "当前工作区") : l("All modules", "所有模块");
-const grantErrors: Record<string, string> = {
-  "This rule already exists. Edit it instead.": "已有相同的规则，请直接编辑该规则。",
-  "Choose a local repository folder": "请选择本机的仓库文件夹。",
-  "Use a standalone repository": "请选择独立仓库的根目录。",
-  "Invalid branch or remote": "请填写有效的分支名。",
-  "Invalid HTTPS URL": "请输入有效的 HTTPS 地址。",
-  "Use a site origin or an endpoint without query parameters":
-    "整站授权请只填写域名和端口，指定地址请去掉查询参数。",
-  "Use a public HTTPS URL without credentials or fragments":
-    "请填写不含账号、密码或锚点的公网 HTTPS 地址。",
-  "Use a credential-free HTTPS or git@host SSH URL": "请填写不含令牌的 HTTPS 或 git@host 远程地址。",
-  "Specify the server origin only": "服务器请只填写 HTTPS 域名和端口。",
-  "Use owner/repository or group/project": "请填写所有者/仓库名，或群组/项目名。",
-};
-function ruleError(message: string) {
-  return currentLanguage() === "zh" ? grantErrors[message] || message : t(message);
-}
-function ruleFields(g: Row) {
-  const kind: string = g.kind;
-  const target: string = g.target || "";
-  const [path, sync = ""] = target.split("\n");
-  const [remote, branch = ""] = sync.split(" · ");
-  const repo = target.match(/^(https:\/\/[^/]+)(?:\/api\/v[34])?\/(?:repos|projects)\/(.+)$/);
-  return {
-    kind,
-    scope: g.scope || "project",
-    policy: g.policy || "allow",
-    auth: g.auth || "none",
-    token: "",
-    access: g.access || (kind === "web" ? "GET" : "read"),
-    path: kind === "git" ? path : "",
-    remote,
-    branch,
-    url: kind === "web" ? target : "",
-    site: !!g.site,
-    repo: repo ? decodeURIComponent(repo[2]) : "",
-    server: repo?.[1] || "",
-  };
-}
-function ruleMethods(kind: string) {
-  if (kind === "git") return ["read", "write", "fetch", "pull", "push"];
-  if (kind === "web") return ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-  return [
-    "read",
-    ...["issue", "pr"].flatMap((r) =>
-      ["create", "update", "comment", "close", "reopen"].map((op) => r + "." + op),
-    ),
-  ];
-}
-function ruleLabel(kind: string, access: string) {
-  if (kind === "git" && access === "read")
-    return l("View changes, history and branches", "查看修改、历史与分支");
-  if (kind === "git" && access === "write")
-    return l("Stage, commit and manage branches", "暂存、提交与管理分支");
-  return actionLabel(kind, access).split(" · ").slice(1).join(" · ");
-}
-function GrantForm({ owner, original, close }: { owner: string; original: Row; close: () => void }) {
-  const [form, set] = useState(() => ruleFields(original));
-  const [busy, setBusy] = useState(false);
-  const [err, error] = useState("");
-  const { kind, access, policy, scope, auth } = form;
-  const local = kind === "git",
-    web = kind === "web";
-  const sync = local && ["fetch", "pull", "push"].includes(access);
-  const methods = local
-    ? sync && form.remote.trim().startsWith("https://")
-      ? ["git-token"]
-      : []
-    : kind === "github"
-      ? ["bearer"]
-      : ["bearer", "private-token", ...(web ? ["x-api-key"] : [])];
-  const initial = ruleFields(original);
-  const canKeep =
-    original.id &&
-    !original.needsToken &&
-    !original.inactive &&
-    auth !== "none" &&
-    Object.keys(initial).every((key) => key === "token" || initial[key] === form[key]);
-  useEffect(() => {
-    if (original.id || original.kind !== "git") return;
-    let live = true;
-    api("action-grants/folder?owner=" + encodeURIComponent(owner))
-      .then((r) => {
-        if (live && r.path) set((f) => (f.path ? f : { ...f, path: r.path }));
-      })
-      .catch((e) => {
-        if (live) error(e.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [original, owner]);
-  function update(patch: Partial<typeof form>) {
-    error("");
-    set((f) => ({ ...f, token: "", ...patch }));
-  }
-  async function browse() {
-    setBusy(true);
-    try {
-      const r = await api("research-space/environments/choose-folder", "POST", {});
-      if (!r.cancelled) update({ path: r.path, remote: "", branch: "", auth: "none" });
-    } catch (e) {
-      error(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy) return;
-    error("");
-    setBusy(true);
-    try {
-      const payload: Row = { owner, id: original.id, kind, access, policy, scope, auth };
-      if (auth !== "none" && policy === "allow") payload.token = form.token;
-      if (local) Object.assign(payload, { path: form.path, remote: form.remote, branch: form.branch });
-      else if (web) Object.assign(payload, { url: form.url, site: form.site });
-      else Object.assign(payload, { repo: form.repo, server: form.server });
-      await api("action-grants", "PUT", payload);
-      window.dispatchEvent(new Event("atlas:approval-change"));
-      close();
-    } catch (e) {
-      error(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const tokenLabel = l("Access token", "访问令牌");
-  return (
-    <form onSubmit={save} className="grant-edit">
-      <div className="grant-heading">
-        <button type="button" aria-label={l("Back", "返回")} onClick={close} disabled={busy}>
-          <ArrowLeft size={16} />
-        </button>
-        <h3>
-          {original.id
-            ? l("Edit rule", "编辑规则")
-            : local
-              ? l("Add repository", "添加仓库")
-              : l("Add website", "添加网站")}
-        </h3>
-      </div>
-      <fieldset disabled={busy}>
-        {local ? (
-          <>
-            <div className="grant-input">
-              <label>
-                {l("Repository folder", "仓库文件夹")}
-                <input
-                  required
-                  value={form.path}
-                  placeholder={l("Repository folder", "仓库文件夹")}
-                  spellCheck={false}
-                  onChange={(e) => update({ path: e.target.value, remote: "", branch: "", auth: "none" })}
-                />
-              </label>
-              <button type="button" className="grant-secondary" onClick={browse}>
-                <FolderOpen size={15} />
-                {l("Browse…", "浏览…")}
-              </button>
-            </div>
-            <small>
-              {l(
-                "Choose the repository root. AI also needs file access to this folder.",
-                "请选择仓库根目录。AI 还需要相应的文件权限。",
-              )}
-            </small>
-          </>
-        ) : (
-          <label>
-            {l("Service", "服务")}
-            <select
-              value={kind}
-              onChange={(e) => {
-                error("");
-                set(ruleFields({ kind: e.target.value, scope, policy }));
-              }}
-            >
-              <option value="web">{l("HTTPS website", "HTTPS 网站")}</option>
-              <option value="github">GitHub</option>
-              <option value="gitlab">GitLab</option>
-            </select>
-          </label>
-        )}
-        {web && (
-          <>
-            <label>
-              {l("HTTPS address", "HTTPS 地址")}
-              <input
-                required
-                type="url"
-                spellCheck={false}
-                placeholder={form.site ? "https://example.org" : "https://example.org/api/items"}
-                value={form.url}
-                onChange={(e) => update({ url: e.target.value })}
-              />
-            </label>
-            <label className="grant-site">
-              <input
-                type="checkbox"
-                checked={form.site}
-                onChange={(e) => update({ site: e.target.checked })}
-              />
-              {l("All paths on this host and port", "包含该主机和端口下的所有路径")}
-            </label>
-          </>
-        )}
-        {!local && !web && (
-          <div className="grant-pair">
-            <label>
-              {l("Repository", "仓库")}
-              <input
-                required
-                value={form.repo}
-                placeholder={kind === "github" ? "owner/repository" : "group/project"}
-                spellCheck={false}
-                onChange={(e) => update({ repo: e.target.value })}
-              />
-            </label>
-            <label>
-              {l("Server (optional)", "服务器（可选）")}
-              <input
-                type="url"
-                value={form.server}
-                placeholder={kind === "github" ? "https://api.github.com" : "https://gitlab.com"}
-                onChange={(e) => update({ server: e.target.value })}
-              />
-            </label>
-          </div>
-        )}
-        <div className="grant-pair">
-          <label>
-            {web ? l("HTTP method", "请求方式") : l("Operation", "操作")}
-            <select value={access} onChange={(e) => update({ access: e.target.value, auth: "none" })}>
-              {ruleMethods(kind).map((a) => (
-                <option key={a} value={a}>
-                  {ruleLabel(kind, a)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {l("Applies to", "生效范围")}
-            <select value={scope} onChange={(e) => update({ scope: e.target.value })}>
-              {["project", "permanent"].map((s) => (
-                <option key={s} value={s}>
-                  {scopeName(s)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {sync && (
-          <div className="grant-pair grant-sync">
-            <label>
-              {l("Remote URL", "远程地址")}
-              <input
-                required
-                value={form.remote}
-                spellCheck={false}
-                placeholder="https://github.com/owner/repo.git"
-                onChange={(e) => update({ remote: e.target.value, auth: "none" })}
-              />
-            </label>
-            <label>
-              {l("Branch", "分支")}
-              <input
-                value={form.branch}
-                required={access !== "fetch"}
-                spellCheck={false}
-                placeholder={access === "fetch" ? l("All branches", "全部分支") : "main"}
-                onChange={(e) => update({ branch: e.target.value })}
-              />
-            </label>
-          </div>
-        )}
-        <div className="grant-policies">
-          {Object.entries(ruleModes()).map(([id, text]) => (
-            <label key={id} data-mode={id}>
-              <input
-                name="policy"
-                type="radio"
-                checked={id === policy}
-                value={id}
-                onChange={() => update({ policy: id, auth: "none" })}
-              />
-              {text}
-            </label>
-          ))}
-        </div>
-        {policy === "allow" && methods.length > 0 && (
-          <>
-            <div className="grant-pair">
-              <label>
-                {l("Authentication", "身份验证")}
-                <select value={auth} onChange={(e) => update({ auth: e.target.value })}>
-                  <option value="none">{l("No token", "不使用令牌")}</option>
-                  {methods.map((m) => (
-                    <option value={m} key={m}>
-                      {credentials[m]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {auth !== "none" && (
-                <label>
-                  {tokenLabel}
-                  <input
-                    type="password"
-                    required={!canKeep}
-                    value={form.token}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder={canKeep ? l("Leave blank to keep", "留空保留当前令牌") : tokenLabel}
-                    onChange={(e) => update({ token: e.target.value })}
-                  />
-                </label>
-              )}
-            </div>
-            {auth !== "none" && (
-              <small>
-                {l(
-                  "Tokens are cleared when Atlas quits. They never appear in chat.",
-                  "令牌仅保留到退出 Atlas，不会写进对话。",
-                )}
-              </small>
-            )}
-          </>
-        )}
-        {local && (
-          <small>
-            {l(
-              "Creating a repository, adding remotes, deleting branches and aborting merges require separate approval.",
-              "初始化仓库、添加远程仓库、删除分支和中止合并仍需单次确认。",
-            )}
-          </small>
-        )}
-        {!web && !local && (
-          <small>
-            {l(
-              "Creating a repository and merging a request require separate approval.",
-              "创建仓库和合并请求仍需单次确认。",
-            )}
-          </small>
-        )}
-        {err && <p role="alert">{ruleError(err)}</p>}
-        <div className="grant-footer">
-          <button type="button" className="grant-secondary" onClick={close}>
-            {l("Cancel", "取消")}
-          </button>
-          <button className="grant-save" type="submit">
-            {l("Save rule", "保存规则")}
-          </button>
-        </div>
-      </fieldset>
-    </form>
-  );
-}
-export function ActionGrants({ owner }: { owner: string }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [editing, edit] = useState<Row | null>(null);
-  const [err, setErr] = useState("");
-  const [removing, remove] = useState("");
-  useEffect(() => {
-    let serial = 0;
-    const load = () => {
-      const id = ++serial;
-      api("action-grants?owner=" + encodeURIComponent(owner))
-        .then((r) => {
-          if (id === serial) {
-            setRows(r);
-            setErr("");
-          }
-        })
-        .catch((e) => {
-          if (id === serial) setErr(e.message);
-        });
-    };
-    load();
-    window.addEventListener("atlas:approval-change", load);
-    return () => {
-      serial++;
-      window.removeEventListener("atlas:approval-change", load);
-    };
-  }, [owner]);
-  async function revoke(id: string) {
-    remove(id);
-    try {
-      await api("action-grants/" + id, "DELETE");
-      setRows((r) => r?.filter((item) => item.id !== id) || []);
-      window.dispatchEvent(new Event("atlas:approval-change"));
-    } catch (e) {
-      setErr(e.message);
-    } finally {
-      remove("");
-    }
-  }
-  return (
-    <div className="action-grants">
-      {editing ? (
-        <GrantForm original={editing} owner={owner} close={() => edit(null)} />
-      ) : (
+      {commands && <pre dir="ltr">{commands.join("\n")}</pre>}
+      {file && (
         <>
-          {err && <p role="alert">{ruleError(err)}</p>}
-          {[true, false].map((local) => {
-            const list = rows?.filter((x) => (x.kind === "git") === local);
-            return (
-              <section key={String(local)}>
-                <div className="grant-heading">
-                  <h3>
-                    {local ? <GitBranch size={16} /> : <Globe size={16} />}
-                    {local
-                      ? l("Git repositories", "Git 仓库")
-                      : l("Hosting & websites", "托管平台与网站")}
-                  </h3>
-                  <button
-                    type="button"
-                    className="grant-secondary"
-                    onClick={() => edit({ kind: local ? "git" : "web" })}
-                  >
-                    <Plus size={14} />
-                    {local ? l("Add repository", "添加仓库") : l("Add website", "添加网站")}
-                  </button>
-                </div>
-                {list?.length === 0 && (
-                  <p className="permission-note">
-                    {local
-                      ? l(
-                          "Set access to a local repository, including pull and push.",
-                          "可分别设置本地仓库的查看、修改、拉取与推送权限。",
-                        )
-                      : l(
-                          "Manage GitHub, GitLab and other HTTPS sites.",
-                          "支持 GitHub、GitLab 及其他 HTTPS 网站。",
-                        )}
-                  </p>
+          <strong>
+            <bdi>{file.name}</bdi> · {fileSize(file.bytes)}
+          </strong>
+          {file.path !== file.name && <code dir="ltr">{file.path}</code>}
+          {p.label && (
+            <span>
+              {l("File input", "上传控件")} · {p.label}
+            </span>
+          )}
+          <small>
+            {projectImport
+              ? l(
+                  "Send this ZIP to Overleaf and create a separate project. Existing projects stay unchanged.",
+                  "将此 ZIP 上传到 Overleaf 并新建独立项目，不修改已有项目。",
+                )
+              : l(
+                  "This sends the file to the site and may start the upload immediately.",
+                  "允许后网站将获得此文件，可能立即开始上传。",
                 )}
-                {list?.map((g) => (
-                  <div className="grant-item" key={g.id}>
-                    <div>
-                      <strong>
-                        {actionLabel(g.kind, g.access)}
-                        {g.site && l(" · Whole site", " · 整站")}
-                      </strong>
-                      <code dir="ltr" title={g.target}>
-                        {g.target}
-                      </code>
-                      <small>
-                        {scopeName(g.scope)}
-                        {g.auth !== "none" && " · " + credentials[g.auth]}
-                        {g.needsToken && l(" · Token required", " · 需重新填写令牌")}
-                        {g.inactive && l(" · Previous folder", " · 旧目录，未生效")}
-                        {g.pending &&
-                          l(
-                            " · Initialize in chat or edit after initialization",
-                            " · 等待在对话中初始化，外部初始化后请重新保存",
-                          )}
-                      </small>
-                    </div>
-                    <span className="grant-state" data-mode={g.policy || "allow"}>
-                      {ruleModes()[g.policy || "allow"]}
-                    </span>
-                    <button
-                      type="button"
-                      title={l("Edit rule", "编辑规则")}
-                      aria-label={l("Edit rule", "编辑规则")}
-                      disabled={removing === g.id}
-                      onClick={() => edit(g)}
-                    >
-                      <Pencil size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      title={l("Delete rule", "删除规则")}
-                      aria-label={l("Revoke", "删除规则")}
-                      disabled={!!removing}
-                      onClick={() => revoke(g.id)}
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))}
-              </section>
-            );
-          })}
-          <p className="permission-note grant-default">
-            {l(
-              "Other actions ask in chat. Workspace rules take priority. File permissions apply separately.",
-              "未设置的操作会在对话中询问。当前工作区规则优先，文件权限单独生效。",
-            )}
-          </p>
+          </small>
         </>
       )}
-    </div>
+      {files && (
+        <>
+          <strong>
+            {files.length} {l("files", "个文件")} ·{" "}
+            {fileSize(files.reduce((s: number, f: Row) => s + f.bytes, 0))}
+          </strong>
+          {folder && <code dir="ltr">{folder}/</code>}
+          <details>
+            <summary>{l("Files to upload", "待上传文件")}</summary>
+            {files.map((f: Row) => (
+              <code key={f.path} dir="ltr">
+                {f.path} · {fileSize(f.bytes)}
+              </code>
+            ))}
+          </details>
+          <small>
+            {l(
+              "The site can receive these files immediately.",
+              "网站可能立即接收这批文件。",
+            )}
+          </small>
+        </>
+      )}
+      {download && (
+        <>
+          {urls && (
+            <details>
+              <summary>
+                {urls.length} {l("download links", "个下载链接")}
+              </summary>
+              {urls.map((u: string) => (
+                <code key={u} dir="ltr">
+                  {u}
+                </code>
+              ))}
+            </details>
+          )}
+          <small>
+            {l(
+              "Choose a folder for this download or remember it for this account on this site. Existing files are kept.",
+              "为本次下载选择文件夹，或让此账号记住本站的下载位置。同名文件会保留。",
+            )}
+          </small>
+        </>
+      )}
+      {upload && (
+        <small>
+          {projectImport
+            ? l(
+                "Remembering lets future imports from this file path create new Overleaf projects.",
+                "记住后，允许以后用此路径的 ZIP 新建 Overleaf 项目。",
+              )
+            : folder
+              ? l(
+                  "Remembering includes future visible files in this project folder on this site. Hidden files and symlinks are skipped.",
+                  "记住后，本站可接收此文件夹以后新增的文件。跳过隐藏文件和符号链接。",
+                )
+              : l(
+                  "Remembering allows this site to receive future versions of the selected project files.",
+                  "记住后，本站可接收本项目所选路径的后续版本。",
+                )}
+        </small>
+      )}
+      {payload && (
+        <>
+          <strong>
+            {l("Request body", "请求正文")} · {payload.format} ·{" "}
+            {fileSize(payload.bytes)}
+          </strong>
+          <small>
+            {l(
+              "Partial preview. Approval sends the entire request.",
+              "仅预览部分内容，允许后将发送完整请求。",
+            )}
+          </small>
+          <pre dir="ltr">{payload.excerpt}</pre>
+        </>
+      )}
+      {r.kind !== "interface" && (Object.keys(details).length > 0 || file || payload) && (
+        <details open={!!url && !file && !files && !payload && !download}>
+          <summary>
+            {url
+              ? l("Request data", "请求内容")
+              : l("Repository details", "仓库详情")}
+          </summary>
+          <pre dir="ltr">
+            {JSON.stringify(
+              { ...details, file, sha256: payload?.sha256 },
+              null,
+              2,
+            )}
+          </pre>
+        </details>
+      )}
+      {r.account && (
+        <small>
+          {l("Account", "使用账号")} · {r.account.label || r.account.origin}{" "}
+          {r.account.login && "@" + r.account.login}
+        </small>
+      )}
+      {rememberRead && (
+        <small>
+          {l(
+            "Remember only page reads on this site for this account.",
+            "仅记住此账号在本站的网页读取权限。",
+          )}
+        </small>
+      )}
+      {!r.account && r.auth.length > 1 && (
+        <>
+          <label>
+            <KeyRound size={14} />
+            {l("Authentication", "身份验证")}
+            <select
+              value={auth}
+              disabled={busy}
+              onChange={(e) => {
+                setAuth(e.target.value);
+                setToken("");
+              }}
+            >
+              {r.auth.map((k: string) => (
+                <option key={k} value={k}>
+                  {credentials[k] || l("No token", "不使用令牌")}
+                </option>
+              ))}
+            </select>
+          </label>
+          {auth !== "none" && (
+            <>
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                disabled={busy}
+                aria-label={l("Access token", "访问令牌")}
+                placeholder={l("Access token", "访问令牌")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <small>
+                {l(
+                  "Not saved in chat. Reusable tokens expire when Atlas quits.",
+                  "令牌不写入对话。重复授权用的令牌在退出 Atlas 后清除。",
+                )}
+              </small>
+            </>
+          )}
+        </>
+      )}
+      <ApprovalScope
+        value={scope} onChange={setScope} disabled={busy}
+        project={!r.account && !r.onceOnly ? l("Remember for this workspace", "在当前工作区记住") : undefined}
+      />
+      {scope !== "once" && (
+        <small>
+          {l("Allow future requests without asking", "后续免确认范围")} ·{" "}
+          {actionLabel(r.kind, r.kind === "interface" ? r.access : r.action)}
+          <code>{r.target}</code>
+        </small>
+      )}
+      <div>
+        <button
+          type="button"
+          className="rs-request-allow"
+          onClick={() => decide(true)}
+          disabled={busy || (auth !== "none" && !token.trim())}
+        >
+          {scope !== "once"
+            ? download
+              ? l("Choose and remember folder…", "选择并记住文件夹…")
+              : l("Allow and remember", "允许并记住")
+            : download
+              ? l("Choose folder once…", "仅本次选择文件夹…")
+              : projectImport
+                ? l("Import once", "允许本次导入")
+                : file || files
+                  ? l("Allow upload once", "允许本次上传")
+                  : l("Allow once", "允许一次")}
+        </button>
+        <button type="button" onClick={() => decide(false)} disabled={busy}>
+          {t("拒绝")}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export function TransferStatus({
+  transfer,
+  fail,
+}: {
+  transfer: Row;
+  fail: (message: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const { phase, done, total, index, count, id, cancelled } = transfer;
+  async function cancel() {
+    setBusy(true);
+    try {
+      await api("site-transfers/" + id + "/cancel", "PUT", {});
+    } catch (e) {
+      fail(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="rs-request action-request">
+      <strong>
+        {phase === "download"
+          ? l("Downloading", "正在下载")
+          : phase === "upload"
+            ? l("Uploading", "正在上传")
+            : l("Preparing files", "正在准备文件")}
+        {count > 1 && " · " + index + " / " + count}
+      </strong>
+      <progress
+        style={{ width: "100%", accentColor: "var(--accent)" }}
+        aria-label={l("File transfer", "文件传输")}
+        value={total > 0 ? done : undefined}
+        max={total || 1}
+      />
+      <div>
+        <small>
+          {fileSize(done)}
+          {total > 0 && " / " + fileSize(total)}
+        </small>
+        <button type="button" disabled={busy || cancelled} onClick={cancel}>
+          {cancelled || busy
+            ? l("Cancelling…", "正在取消…")
+            : l("Cancel transfer", "取消传输")}
+        </button>
+      </div>
+    </section>
   );
 }

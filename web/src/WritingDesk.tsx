@@ -564,11 +564,11 @@ function ColumnDivider({
         if (e.button !== 0) return;
         e.preventDefault();
         drag.current = { x: position(e), start: value };
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
         const d = drag.current;
-        if (d && e.currentTarget.hasPointerCapture(e.pointerId))
+        if (d && (!e.nativeEvent.isTrusted || e.currentTarget.hasPointerCapture(e.pointerId)))
           set(d.start + position(e) - d.x);
       }}
       onLostPointerCapture={() => (drag.current = undefined)}

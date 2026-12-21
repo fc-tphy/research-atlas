@@ -248,7 +248,7 @@ export function ResizablePanes({
       start = stacked ? e.clientY : e.clientX;
     const pair = begin(index);
     sash.focus({ preventScroll: true });
-    sash.setPointerCapture(e.pointerId);
+    if (e.nativeEvent.isTrusted) sash.setPointerCapture(e.pointerId);
     const pointerId = e.pointerId;
     const move = (event: PointerEvent) => {
       if (event.pointerId === pointerId)

@@ -144,6 +144,22 @@
   opacity: 0.55;
   cursor: default;
 }
+.website-request.chat-verification {
+  grid-template-columns:minmax(0,1fr);
+  min-width:0;
+  margin-block:10px;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--surface);
+  overflow-wrap:anywhere;
+}
+.chat-verification strong { display:flex; align-items:center; gap:7px; line-height:1.4; }
+.chat-verification strong svg, .chat-verification > bdi { color:var(--selected-ink); }
+.chat-verification > bdi { font-weight:600; }
+.chat-verification small[role=alert] { color:var(--danger); }
+.chat-verification > div:empty { display:none; }
+.chat-verification.rs-request > div {grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));}
 
 .brand { position:relative; }
 .brand > .avatar-count { border:0; cursor:pointer; z-index:1; }

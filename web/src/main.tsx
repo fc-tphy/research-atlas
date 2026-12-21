@@ -1015,7 +1015,7 @@ function App() {
         {work && !literatureDesk && !researchDesk && !writingDesk && !exploring && (
           <AiPermissions key={page + (root?.id || "")} {...permissions} />
         )}
-        <main ref={mainRef} data-page={page}>
+        <main ref={mainRef} data-page={page} data-atlas-project={page === "literature" ? "" : root?.id || ""}>
           <div hidden={page !== "models"} className={page === "models" ? "main-inner" : undefined}>
             <ModelConnections key={app.library_id} visible={page === "models"} />
           </div>

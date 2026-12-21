@@ -220,7 +220,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
         }}
       >
         <button
-          title={tr("Previous page", "上一页")}
+          data-atlas-navigation title={tr("Previous page", "上一页")}
           disabled={page <= 1}
           onClick={() => change(page - 1)}
         >
@@ -242,7 +242,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
         />
         <span>/ {doc?.numPages}</span>
         <button
-          title={tr("Next page", "下一页")}
+          data-atlas-navigation title={tr("Next page", "下一页")}
           disabled={!doc || page >= doc.numPages}
           onClick={() => change(page + 1)}
         >
@@ -250,13 +250,13 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
         </button>
         <WritingTools label={tr("PDF tools", "PDF 工具")} primary={<>
           <button
-            title={tr("Zoom out", "缩小")}
+            data-atlas-navigation title={tr("Zoom out", "缩小")}
             onClick={() => Z(Math.max(0.4, zoom - 0.15))}
           >
             <Minus />
           </button>
           <button
-            title={tr("Zoom in", "放大")}
+            data-atlas-navigation title={tr("Zoom in", "放大")}
             onClick={() => Z(Math.min(4, zoom + 0.15))}
           >
             <Plus />
@@ -272,6 +272,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
           </button>
         </>}>
           <button
+            data-atlas-navigation
             className="wa-page-mode"
             aria-label={switchMode}
             title={switchMode}
@@ -280,17 +281,17 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
           >
             {single ? <File /> : <Files />}
           </button>
-          <button title={tr("Fit width", "适合页宽")} onClick={() => Z(1)}>
+          <button data-atlas-navigation title={tr("Fit width", "适合页宽")} onClick={() => Z(1)}>
             <ScanLine />
           </button>
           <button
-            title={tr("Rotate", "旋转")}
+            data-atlas-navigation title={tr("Rotate", "旋转")}
             onClick={() => R((rotate + 90) % 360)}
           >
             <RotateCw />
           </button>
           <button
-            title={tr("Find in PDF", "搜索 PDF")}
+            data-atlas-navigation title={tr("Find in PDF", "搜索 PDF")}
             onClick={() => {
               F(!find);
               Q("");

@@ -290,7 +290,7 @@ export function useTabDrag(options: Options) {
       if (!ghost) {
         if (Math.hypot(x - startX, y - startY) < distance) return;
         if (!source.isConnected || !ev.buttons) return stop();
-        source.setPointerCapture(pointerId);
+        if (ev.isTrusted) source.setPointerCapture(pointerId);
         source.dataset.tabMoving = "true";
         if (movingGroup)
           for (const row of rail.querySelectorAll<HTMLElement>(tabSelector)) {

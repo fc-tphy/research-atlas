@@ -285,6 +285,7 @@ function ConnectionError({ message }: { message: string }) {
 
 function Connect({
   menu,
+  owner,
   change,
   dismiss,
   storageKey,
@@ -318,36 +319,39 @@ function Connect({
       alive.current = false;
     };
   }, []);
+  // The reviewed connection and the submitted request use the same fields.
+  // Never expose a session identifier, password or other account data.
+  const params = {
+    host: tidyHost((fields.host || "").trim()),
+    port: String(fields.port || "").trim(),
+    folder: fields.folder || "~",
+    python: (fields.python || "").trim(),
+    system: fields.system || "auto",
+    ai_read: fields.ai_read !== false,
+  };
   async function open(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
     fail("");
     wait(true);
     try {
-      const params = {
-        ...fields,
-        host: tidyHost(fields.host.trim()),
-        port: fields.port.trim(),
-        python: fields.python.trim(),
-      };
       const info = await api("remote/connect", "POST", params);
       if (!alive.current) {
         await command(info, "close");
         return;
       }
-      params.host = info.host;
-      params.port = info.port ?? params.port;
-      change({ ...info, options: params });
+      const saved = { ...params, host: info.host, port: info.port ?? params.port };
+      change({ ...info, options: saved });
       localStorage.setItem(
         storageKey + ":recent",
         JSON.stringify(
           [
-            params,
+            saved,
             ...history.filter(
               (h) =>
-                h.host !== params.host ||
-                h.port !== params.port ||
-                h.folder !== params.folder,
+                h.host !== saved.host ||
+                h.port !== saved.port ||
+                h.folder !== saved.folder,
             ),
           ].slice(0, 8),
         ),
@@ -366,6 +370,7 @@ function Connect({
     }
   }
   const bind = (key: Exclude<keyof Settings, "ai_read">) => ({
+    "data-ssh-field": key,
     value: fields[key],
     disabled: busy,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -383,7 +388,11 @@ function Connect({
         if (!busy) dismiss();
       }}
     >
-      <form onSubmit={open}>
+      <form onSubmit={open}
+        data-atlas-project={owner || ""}
+        data-ssh-destination={JSON.stringify(params)}
+        data-ssh-stage={busy ? "connecting" : error ? "failed" : "ready"}
+        data-ssh-hint={error ? sshHint(error) || tr("Check the connection dialog.", "请检查连接窗口的报错。") : undefined}>
         <NearbyTitle><strong>Remote SSH</strong></NearbyTitle>
         {peers.map((p) => (
           <div key={p.id} className="ssh-session">
@@ -433,11 +442,16 @@ function Connect({
         {history.length > 0 && (
           <select
             aria-label={tr("Recent folders", "最近的目录")}
+            data-ssh-field="recent"
             defaultValue=""
             disabled={busy}
             onChange={(e) => {
               fail("");
-              if (e.target.value) set(history[Number(e.target.value)]);
+              if (e.target.value) {
+                const recent = history[Number(e.target.value)];
+                // Selecting a preset through the UI tool must not grant sharing.
+                set(e.isTrusted ? recent : { ...recent, ai_read: fields.ai_read !== false && recent.ai_read !== false });
+              }
               e.target.value = "";
             }}
           >
@@ -503,6 +517,7 @@ function Connect({
           <label>
             {tr("Server system", "服务器系统")}
             <select
+              data-ssh-field="system"
               value={fields.system || "auto"}
               disabled={busy}
               onChange={(e) => {

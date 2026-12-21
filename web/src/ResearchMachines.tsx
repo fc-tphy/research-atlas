@@ -129,6 +129,7 @@ export function useMachines(library: string, owner: string) {
     connected,
     active,
     selected,
+    activeLost: !!lost[active],
     peers,
     menu,
     select,
@@ -238,6 +239,7 @@ function Branch({
         )}
         <button
           aria-label={branchName}
+          data-atlas-machine={peer ? (peer.ai_read === false ? undefined : "remote") : "local"}
           title={name + " · " + (peer?.root || folder || "")}
           aria-current={current}
           onClick={() => {
@@ -352,10 +354,10 @@ function MachineDivider({ save }: { save: (values: number[]) => void }) {
         if (e.button || !e.isPrimary) return;
         e.preventDefault();
         drag.current = begin(e.currentTarget, e.clientY) || null;
-        if (drag.current) e.currentTarget.setPointerCapture(e.pointerId);
+        if (drag.current && e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId))
+        if (drag.current && (!e.nativeEvent.isTrusted || e.currentTarget.hasPointerCapture(e.pointerId)))
           drag.current.apply(e.clientY - drag.current.start);
       }}
       onLostPointerCapture={() => {

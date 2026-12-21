@@ -1,3 +1,4 @@
+import { ApprovalScope } from "./ApprovalScope";
 import { treeLevel } from "./treeLevel";
 import { WebsiteRequest } from "./WebsiteRequest";
 import React, { useCallback, useEffect, useState } from "react";
@@ -15,9 +16,10 @@ import {
 } from "lucide-react";
 import { ActionRequest } from "./ActionPermissions";
 import { api } from "./shared";
-import { t } from "./locale";
+import { currentLanguage, t } from "./locale";
 
 function scopeLabel(pid: string, scope: string, fallback: string) {
+  if (scope === "conversation") return currentLanguage() === "zh" ? "本次对话" : "This chat";
   if (scope === "permanent") return "永久（所有模块）";
   if (scope !== "project" || !pid?.startsWith("@")) return fallback;
   if (pid.startsWith("@writing:")) return "仅当前稿件";
@@ -54,6 +56,7 @@ export function moduleLocationData(pid: string) {
 }
 const scopes = [
   ["once", "仅这一次"],
+  ["conversation", "本次对话"],
   ["project", "仅当前课题"],
   ["permanent", "永久"],
 ];
@@ -78,11 +81,12 @@ export function LocationRequest({ request, id, method, done, fail }: any) {
         await api(
           "research-space/download-requests/" + id + "/choose",
           "PUT",
-          {},
+          { scope },
         );
       else if (!allow || native)
         await api("approvals/" + id, "POST", {
           decision: allow ? "accept" : "decline",
+          scope: allow ? scope : "once",
         });
       else
         await api(
@@ -94,7 +98,7 @@ export function LocationRequest({ request, id, method, done, fail }: any) {
           {
             folder_key: request.folder,
             mode: request.mode,
-            scope,
+            scope: scope === "all_chats" ? "permanent" : scope,
           },
         );
       window.dispatchEvent(new Event("atlas:approval-change"));
@@ -150,20 +154,15 @@ export function LocationRequest({ request, id, method, done, fail }: any) {
           <pre>{request.command}</pre>
         </details>
       )}
+      {scope !== "once" && (download || native) && <small>
+        {download
+          ? (currentLanguage() === "zh" ? "同一网址和文件名将保存到所选目录，保留同名文件。" : "Reuse this folder for the same URL and filename. Existing files are kept.")
+          : (currentLanguage() === "zh" ? "仅记住当前工作区内相同的操作。" : "Only matching operations in this workspace are remembered.")}
+      </small>}
       <div>
-        {!download && !native && (
-          <select
-            aria-label={t("授权期限")}
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-          >
-            {scopes.map(([key, label]) => (
-              <option key={key} value={key}>
-                {t(scopeLabel(request.project, key, label))}
-              </option>
-            ))}
-          </select>
-        )}
+        <ApprovalScope value={scope} onChange={setScope} disabled={busy}
+          project={download || native ? undefined : t(scopeLabel(request.project, "project", "仅当前课题"))}
+        />
         <button
           className="rs-request-allow"
           disabled={busy}
@@ -237,6 +236,7 @@ function Branch({
                         scopes.find((s) => s[0] === rootGrant.scope)?.[1],
                       ),
               )}
+              {rootGrant.conversation_title && " · " + rootGrant.conversation_title}
             </small>
           )}
         </button>
@@ -364,7 +364,8 @@ export default function ResearchAccessPanel({
     (locations.find(
       (g) => g.id === rootGrant.id && g.path === selectedNode.path,
     ) ||
-      locations.find((g) => g.path === selectedNode.path && !g.used));
+      locations.find((g) => g.path === selectedNode.path && !g.used &&
+        g.conversation === rootGrant.conversation));
   const ext = !!rootGrant || adding;
   const locked = record?.used || (record?.scope === "once" && !!record.request);
   let target = selectedNode.path;
@@ -386,7 +387,7 @@ export default function ResearchAccessPanel({
     if (grant) {
       const overlaps = locations.filter(
         (g) =>
-          !g.used &&
+          !g.used && g.conversation === grant.conversation &&
           (g.path === node.path ||
             (g.directory && node.path.startsWith(g.path + "/"))),
       );
@@ -478,6 +479,7 @@ export default function ResearchAccessPanel({
       const g = await api(prefix + "/locations", "PUT", {
         folder_key: data.folder_key,
         id: record?.id,
+        parent_id: !record && scope === "conversation" ? rootGrant?.id : undefined,
         path: selectedNode.path,
         scope: scope === "research" ? "permanent" : scope,
         all_modules: scope !== "research",
@@ -637,6 +639,7 @@ export default function ResearchAccessPanel({
       </div>
       {(!data.externalOnly || ext) && (
         <div className="rs-grant-settings">
+          {rootGrant?.conversation_title && <small>{rootGrant.conversation_title}</small>}
           <code title={selectedNode.path || data.root}>
             {ext
               ? selectedNode.path
@@ -686,7 +689,7 @@ export default function ResearchAccessPanel({
                     !rootGrant.all_modules && (
                       <option value="research">{t("永久（研究模块）")}</option>
                     )}
-                  {scopes.map(([v, s]) => (
+                  {scopes.filter(([v]) => v !== "conversation" || !!rootGrant?.conversation).map(([v, s]) => (
                     <option key={v} value={v}>
                       {t(scopeLabel(data.project.id, v, s))}
                     </option>

@@ -108,7 +108,8 @@ function DetailGroup({
 const groups = [
   ["Used Git", "操作 Git", ["git_workspace"]],
   ["Managed repositories", "操作托管平台", ["forge_request"]],
-  ["Called websites", "访问网站", ["online_request"]],
+  ["Called websites", "访问网站", ["online_request", "site_browser"]],
+  ["Used Atlas controls", "操作 Atlas 界面", ["atlas_ui"]],
   ["Read files", "读取文件", ["list_workspace_files", "read_workspace_file", "read_writing_source", "open_workspace_item", "list_project_files", "read_project_file", "read_manuscript", "list_directories"]],
   ["Ran commands", "运行命令", ["run_workspace_command", "commandExecution"]],
   ["Searched the web", "搜索网页", ["search_web", "webSearch"]],
@@ -141,6 +142,7 @@ function resultLabel(status: string, count?: number) {
   const en = currentLanguage() === "en";
   const labels:Record<string,[string,string]> = {
     failed:["failed", "操作失败"], check:["checks unsuccessful","检查未通过"],
+    not_repository:["no repository here","未找到 Git 仓库"], authentication:["sign-in required","需要身份验证"],
     recovered:["recovered","已恢复"], declined:["declined","已拒绝"], empty:["no matches","未匹配"],
   };
   if (!labels[status]) return "";
@@ -148,6 +150,16 @@ function resultLabel(status: string, count?: number) {
   if (!count) return label;
   if (!en) return count+" 项"+label;
   return count+" "+(count===1?label.replace("checks","check"):label);
+}
+
+export function authenticationHint(kind: string) {
+  const labels: Record<string, [string, string]> = {
+    login: ["Sign in again under AI permissions → Accounts & websites.", "请前往「AI 权限 → 账号与网站」重新登录。"],
+    missing: ["HTTP 401 · No credentials were sent. Use the website session or connect its API.", "HTTP 401 · 请求未携带凭据。请使用已登录的网页会话，或连接该网站的 API。"],
+    rejected: ["HTTP 401 · The service rejected the credentials. Check the connection.", "HTTP 401 · 网站未接受此凭据，请检查账号连接。"],
+    unknown: ["HTTP 401 · The website requires authentication.", "HTTP 401 · 网站要求验证身份。"],
+  };
+  return (labels[kind] || labels.unknown)[currentLanguage() === "en" ? 0 : 1];
 }
 
 function outcome(e: Row) {
@@ -167,7 +179,7 @@ export function OperationSummary(props: React.ComponentProps<typeof Operations>)
     labels.add(pair ? pair[en ? 0 : 1] : Object.hasOwn(named, item.name)
       ? t(named[item.name]) : en ? "Used tools" : "使用工具");
   }
-  const statuses = ["failed","check","declined","recovered","empty"].filter(k=>counts.has(k));
+  const statuses = ["failed","authentication","check","declined","recovered","not_repository","empty"].filter(k=>counts.has(k));
   const summary = statuses.map(k=>resultLabel(k,counts.get(k))).join(" · ");
   if (!labels.size) return null;
   const title = Array.from(labels, (label, i) => en && i && !/^[A-Z]{2}/.test(label) ? label[0].toLowerCase() + label.slice(1) : label).join(en ? ", " : "、");
@@ -183,11 +195,20 @@ export function OperationSummary(props: React.ComponentProps<typeof Operations>)
   </div>;
 }
 
+function interpreterLabel(path: string) {
+  const name = path.split(/[\\/]/).pop() || path;
+  return name.replace(/^python(?=\d)/i, "Python ");
+}
+
 function OperationReceipt({data}: {data: Row}) {
   const output = data.receipt?.output;
+  const interpreter = data.receipt?.interpreter;
+  const exit = data.receipt?.exit_code;
   const raw = <pre dir="auto">{JSON.stringify(data, null, 2)}</pre>;
-  if (!data.command && !data.receipt?.target && typeof output !== "string") return raw;
+  if (!data.command && !data.receipt?.target && typeof output !== "string" && !interpreter && !Number.isInteger(exit)) return raw;
   return <div className="cx-receipt">
+    {Number.isInteger(exit) && <small>{currentLanguage()==="en"?"Exit code":"退出码"} {exit}</small>}
+    {interpreter && <code className="cx-runtime-path" dir="ltr" translate="no">{interpreter}</code>}
     {(data.command || data.receipt?.target) && <pre dir="ltr">{data.command || data.receipt.target}</pre>}
     {typeof output === "string" && output && <pre dir="auto">{output}</pre>}
     <details><summary>{currentLanguage()==="en"?"Full record":"完整记录"}</summary>{raw}</details>
@@ -245,7 +266,8 @@ function Operations({
               {e.count > 1 && ` × ${e.count}`}
               {outcome(e) && <strong data-outcome={outcome(e)}> · {resultLabel(outcome(e))}</strong>}
               {e.missing_module && <small>{currentLanguage()==="en"?"Missing module":"找不到模块"} · {e.missing_module}</small>}
-              {e.interpreter && <small dir="ltr" translate="no">{e.interpreter}</small>}
+              {e.interpreter && <small className="cx-runtime" title={e.interpreter} dir="ltr" translate="no"> · {interpreterLabel(e.interpreter)}</small>}
+              {e.auth_hint && <small>{authenticationHint(e.auth_hint)}</small>}
               {e.error && <small>{t(e.error)}</small>}
             </span>
           </button>

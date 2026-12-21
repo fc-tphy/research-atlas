@@ -1,11 +1,11 @@
 import { useFloatingWindow } from "./FloatingWindow";
-import { ActionGrants } from "./ActionPermissions";
+import ConnectedAccounts from "./ConnectedAccounts";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   BookOpen,
   FolderLock,
-  GitBranch,
+  UserRound,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -19,7 +19,7 @@ const tabs = [
   ["defaults", "通用设置", SlidersHorizontal],
   ["records", "已有资料", BookOpen],
   ["files", "文件权限", FolderLock],
-  ["online", "Git 与网站", GitBranch],
+  ["online", "账号与网站", UserRound],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -77,7 +77,12 @@ export function PermissionWindow({
       show("files");
     }
     window.addEventListener("atlas:open-file-access", access);
-    return () => window.removeEventListener("atlas:open-file-access", access);
+    const online = () => show("online");
+    window.addEventListener("atlas:open-site-access", online);
+    return () => {
+      window.removeEventListener("atlas:open-file-access", access);
+      window.removeEventListener("atlas:open-site-access", online);
+    };
   }, []);
 
   return (
@@ -196,7 +201,7 @@ export function PermissionWindow({
             )}
           </div>
           <div role="tabpanel" id="permission-online" aria-labelledby="permission-tab-online" hidden={tab !== "online"}>
-            {visited.online && <ActionGrants owner={pid} key={pid} />}
+            {visited.online && <div className="action-grants"><ConnectedAccounts owner={pid} key={pid} /></div>}
           </div>
         </dialog>,
         document.body,

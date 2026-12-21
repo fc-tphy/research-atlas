@@ -477,7 +477,7 @@ export function ExplorationTree({
           onPointerDown={(e) => {
             if (e.button === 0) {
               e.preventDefault();
-              e.currentTarget.setPointerCapture(e.pointerId);
+              if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
             }
           }}
           onPointerMove={(e) => {
@@ -489,7 +489,11 @@ export function ExplorationTree({
                 ),
               );
           }}
-          onLostPointerCapture={() => commit(width)}
+          onPointerUp={(e) => {
+            if (!e.nativeEvent.isTrusted)
+              commit(clamp(e.clientX - e.currentTarget.parentElement.getBoundingClientRect().left));
+          }}
+          onLostPointerCapture={(e) => { if (e.nativeEvent.isTrusted) commit(width); }}
         />
       )}
     </aside>

@@ -83,7 +83,7 @@ export function fileCommands(
   };
   return (Object.keys(labels) as (keyof typeof labels)[])
     .filter((key) => cmd[key])
-    .map((key) => ({ label: t(labels[key]), run: cmd[key] }));
+    .map((key) => ({ label: t(labels[key]), navigation: key === "open" || key === "side", run: cmd[key] }));
 }
 export type Destination = {
   anchor: ReturnType<typeof atButton>;

@@ -70,7 +70,7 @@ export function contentLanguage(s = "") {
       ? "en"
       : undefined;
 }
-export type EntryAction = { label: string; shortcut?:string; divider?:boolean; nativePaste?:boolean; submenu?: boolean; disabled?: boolean; run?: () => void; preview?: (anchor: DOMRect, close: () => void) => React.ReactNode };
+export type EntryAction = { label: string; navigation?:boolean; shortcut?:string; divider?:boolean; nativePaste?:boolean; submenu?: boolean; disabled?: boolean; run?: () => void; preview?: (anchor: DOMRect, close: () => void) => React.ReactNode };
 type Menu = {
   x: number;
   y: number;
@@ -425,6 +425,8 @@ export function ContextMenu() {
       ref={ref}
       role="menu"
       className={menu.editor ? "resource-menu editor-menu" : "resource-menu"}
+      data-atlas-menu={menu.origin?.closest<HTMLElement>("main[data-page]")?.dataset.page}
+      data-atlas-menu-project={menu.origin?.closest<HTMLElement>("main[data-page]")?.dataset.atlasProject}
       onKeyDown={(e) => {
         const target = e.target as HTMLElement;
         const list = target.closest<HTMLElement>('[role=menu]') || ref.current!;
@@ -459,6 +461,7 @@ export function ContextMenu() {
         <button
           key={a.label}
           data-index={i}
+          data-atlas-navigation={a.navigation || undefined}
           data-editor-paste={a.nativePaste || undefined}
           data-divider={a.divider || undefined}
           role="menuitem"
@@ -829,7 +832,7 @@ export function AssistantDivider({ writing = false }: { writing?: boolean } = {}
           x = e.clientX,
           start = actual(handle);
         let value = start;
-        handle.setPointerCapture(e.pointerId);
+        if (e.nativeEvent.isTrusted) handle.setPointerCapture(e.pointerId);
         const move = (ev) => {
           value = clamp(start + x - ev.clientX);
           shell.style.setProperty("--module-ai-width", value + "px");

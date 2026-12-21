@@ -199,7 +199,7 @@ function Divider({ side, width, save }: any) {
           side === "right" ? "nextElementSibling" : "previousElementSibling"
         ]?.getBoundingClientRect().width || width,
       handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
+    if (e.nativeEvent.isTrusted) handle.setPointerCapture(e.pointerId);
     let next = w;
     const move = (v: any) => {
       next = Math.max(
@@ -227,6 +227,7 @@ function Divider({ side, width, save }: any) {
   return (
     <div
       className="desk-divider"
+      data-side={side}
       role="separator"
       tabIndex={0}
       aria-label={tr("调整面板宽度")}
@@ -475,6 +476,7 @@ export function LiteratureDesk({
     actions: (w, selected) => [
       {
         label: tr("在新窗口打开"),
+        navigation: true,
         run: () =>
           safe({
             op: "open",
@@ -1755,7 +1757,7 @@ export function LiteratureDesk({
     menuAt(
       origin,
       [
-        { label: tr("在新窗口打开"), run: () => openInNewPane(t) },
+        { label: tr("在新窗口打开"), navigation: true, run: () => openInNewPane(t) },
         { label: tr("发送到 AI 对话"), run: () => {
           setPending({ originals: tabs.filter(tab => selection.has(tab.id)).map(tab => ({
             asset_id:tab.asset, work_id:tab.work, version_id:tab.version, name:tab.filename,

@@ -1169,6 +1169,7 @@ function PdfPageField({
       <input
         type="text"
         inputMode="numeric"
+        data-pages={count}
         aria-label={tr("页码")}
         value={draft ?? String(page + 1)}
         onChange={(e) => edit(e.target.value)}

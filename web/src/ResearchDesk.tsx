@@ -533,6 +533,12 @@ export function ResearchDesk({
             </button>
             <button
               className="rs-global-runtime rs-ssh-button"
+              data-atlas-project={project?.id || ""}
+              data-ssh-state={!peer ? "local" : machines.activeLost ? "disconnected" : "connected"}
+              data-ssh-host={peer && peer.ai_read !== false ? peer.host : undefined}
+              data-ssh-port={peer && peer.ai_read !== false ? peer.port : undefined}
+              data-ssh-folder={peer && peer.ai_read !== false ? peer.root : undefined}
+              aria-expanded={machines.menu?.type === "connect"}
               title={peer ? "Remote SSH · " + peer.host : "Remote SSH"}
               aria-label="Remote SSH"
               aria-pressed={machines.connected}
@@ -780,7 +786,7 @@ function TreeSizer({
       onPointerDown={(e) => {
         if (e.button === 0) {
           e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
+          if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
         }
       }}
       onPointerMove={(e) => {
@@ -788,6 +794,7 @@ function TreeSizer({
           setDragWidth(widthAt(e.clientX));
       }}
       onPointerUp={(e) => {
+        if (!e.nativeEvent.isTrusted) return rememberWidth(widthAt(e.clientX));
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
           rememberWidth(widthAt(e.clientX));
           e.currentTarget.releasePointerCapture(e.pointerId);

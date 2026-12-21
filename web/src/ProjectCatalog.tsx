@@ -300,9 +300,9 @@ export function ProjectFolders({
                   x: e.clientX,
                   y: e.clientY,
                   actions: [
-                    { label: t("打开"), run: () => open(n) },
+                    { label: t("打开"), navigation: true, run: () => open(n) },
                     ...(side
-                      ? [{ label: t("在新窗口打开"), run: () => side(n) }]
+                      ? [{ label: t("在新窗口打开"), navigation: true, run: () => side(n) }]
                       : []),
                     action(t("从馆藏添加"), "add"),
                     action(t("新建下级目录"), "create"),
@@ -776,7 +776,7 @@ function FolderTable({
       const reveal = t("在文件夹中显示"),
         save = t("将 PDF 另存为…");
       return [
-        { label: t("在新窗口打开"), run: () => side(w) },
+        { label: t("在新窗口打开"), navigation: true, run: () => side(w) },
         ...(cite
           ? [{ label: tr("Insert citation", "插入引用"), run: () => cite(w) }]
           : []),

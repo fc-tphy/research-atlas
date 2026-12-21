@@ -1336,7 +1336,7 @@ export function BottomPanel({ open, act, refresh, rev, acquire }: any) {
               y = e.clientY,
               h = panel.current!.offsetHeight;
             let next = h;
-            el.setPointerCapture(e.pointerId);
+            if (e.nativeEvent.isTrusted) el.setPointerCapture(e.pointerId);
             const move = (v) => {
               next = resize(h + y - v.clientY);
               H(next);

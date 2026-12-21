@@ -1,3 +1,4 @@
+import { TransferStatus } from "./ActionPermissions";
 import { Nearby, NearbyTitle, atButton } from "./Nearby";
 import { ChatQuestions, QuestionHistory, replyText } from "./ChatQuestions";
 import { ThemeProposal } from "./appearance";
@@ -14,6 +15,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Check,
   ChevronDown,
@@ -38,7 +40,7 @@ import {
 } from "lucide-react";
 import { api, ErrorLine, L, Row, stamp, useLoad } from "./shared";
 import { AccountLimits, ConversationUsage, dollars } from "./ChatUsage";
-import { OperationSummary, TurnDetails } from "./TurnDetails";
+import { authenticationHint, OperationSummary, TurnDetails } from "./TurnDetails";
 import { AddSelectionToChat, ChatQuotes, mergeQuotes } from "./ChatQuotes";
 import {
   ChatDraft,
@@ -455,7 +457,7 @@ function SentFiles({ message, base, steer = "" }: {message: Row; base:string; st
   </div>
 }
 
-function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, question, onReply, replyDisabled }: any) {
+function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, question, onReply, replyDisabled, latest }: any) {
   const [copied, CopyOK] = useState(false),
     [continuing, Continuing] = useState(false);
   const running = busy(r.status);
@@ -466,6 +468,10 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
     ...(answer ? [{ key: "answer", text: answer }] : []),
   ];
   const activity: Row[] = r.activity || [];
+  const accountStep = latest && !activity.some(e => e.kind === "approval" && !e.decision && running)
+    ? activity.slice().reverse().find(e => e.auth_hint || e.service === "browser" ||
+        ["site_browser", "online_request", "forge_request", "git_workspace"].includes(e.name))
+    : null;
   const byCursor = new Map(activity.map(e => [e.cursor, e]));
   const originals = new Map<string, Row>();
   for (const e of activity)
@@ -537,6 +543,19 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
         </div>;
       })}
       {question && <ChatQuestions key={question.id} items={question.questions} onReply={onReply} disabled={replyDisabled} />}
+      {running && r.transfers?.map((transfer:Row)=><TransferStatus key={transfer.id} transfer={transfer} fail={fail} />)}
+      {accountStep?.auth_hint && (
+        <section className="rs-request website-request chat-verification">
+          <strong role="status"><ShieldCheck size={15} />{t("网站需要授权")}</strong>
+          {accountStep.target && <bdi translate="no">{accountStep.target}</bdi>}
+          <small>{accountStep.auth_hint === "login" ? t("请连接或重新登录对应账号，然后回到对话继续。") : authenticationHint(accountStep.auth_hint)}</small>
+          <div>
+            <button className="rs-request-allow" onClick={() => window.dispatchEvent(new Event("atlas:open-site-access"))}>
+              {t("前往账号与网站")}<ArrowRight size={14} />
+            </button>
+          </div>
+        </section>
+      )}
       {r.theme_redraw && <small className="theme-redraw-status">{t(r.theme_redraw==="ready"?"已收到重绘图片":"本次未收到重绘图片，保留原图方案。")}</small>}
       {r.theme_preview_error && <small className="theme-redraw-status">{t("未能生成预览，请检查主题配置和图片来源。")}</small>}
       {r.theme_proposal && <ThemeProposal key={r.theme_proposal.id} design={r.theme_proposal} sampled={r.sampled_theme} />}
@@ -554,30 +573,9 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
       )}
       {activity
         .filter((e) => e.kind === "approval" && !e.decision && busy(r.status))
-        .map((e) => e.request ? (
-          <LocationRequest key={e.id} {...e} done={refresh} fail={fail} />
-        ) : (
-          <div className="cx-approval" key={e.id}>
-            {t("允许此次 CLI 操作？")}{" "}
-            <button
-              onClick={() =>
-                api("approvals/" + e.id, "POST", { decision: "accept" })
-                  .then(refresh)
-                  .catch((x) => fail(x.message))
-              }
-            >
-              {t("允许")}
-            </button>
-            <button
-              onClick={() =>
-                api("approvals/" + e.id, "POST", { decision: "decline" })
-                  .then(refresh)
-                  .catch((x) => fail(x.message))
-              }
-            >
-              {t("拒绝")}
-            </button>
-          </div>
+        .map((e) => (
+          <LocationRequest key={e.id} {...e} request={e.request || {}}
+            method={e.method || "item/commandExecution/requestApproval"} done={refresh} fail={fail} />
         ))}
       {r.error && <ErrorLine text={r.error} />}
       {r.can_continue && (
@@ -1192,7 +1190,12 @@ function Session({
   const catalog = useModelCatalog(connection?.id || "", workspace);
   const { items: models, default: modelDefault, effort: effortDefault, loading: modelLoading, error: modelError } = catalog;
   const apiBackend = group !== "codex";
-  const cloud = ["openai","google","anthropic"].includes(connection?.protocol);
+  const cloud = ["openai","responses","google","anthropic"].includes(connection?.protocol);
+  const recent = turns[turns.length - 1];
+  useEffect(() => {
+    // A model-specific validation error can replace stale controls in the local catalog.
+    if (recent?.error?.includes("模型拒绝了所选思考深度")) notifyConnections();
+  }, [recent?.id, recent?.error]);
   const sameGroup = (draft.connection || draft.backend || "codex") === group;
   const requestedModel = sameGroup ? draft.model : "";
   const chosen = models.find(m => m.id === (requestedModel || modelDefault));
@@ -1571,6 +1574,7 @@ function Session({
               <Turn
                 key={r.id}
                 r={r}
+                latest={!session.archived && r === turns.at(-1)}
                 question={!session.archived && r === turns.at(-1) ? r.question : null}
                 onReply={(answers: string[]) => reply(r, answers)}
                 replyDisabled={sending || (!active && (!chosen || switching))}

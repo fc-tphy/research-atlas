@@ -1087,7 +1087,18 @@
 .cx-activity .cx-step { align-items: baseline; white-space: normal; }
 .cx-activity .cx-step span { min-width: 0; overflow-wrap: anywhere; }
 .cx-activity .cx-step small { display: block; font-size: .94em; }
+.cx-activity .cx-step .cx-runtime {
+  display: inline-block;
+  margin-inline-start: .3em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--cx-dim);
+}
 .cx-activity .cx-step strong { font-weight: 500; }
 .cx-activity .cx-receipt { margin: 2px 0 6px 16px; }
+.cx-receipt .cx-runtime-path { display: block; margin-block: 4px; white-space: normal; overflow-wrap: anywhere; user-select: text; }
 .cx-activity .cx-receipt pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .cx-activity .cx-receipt summary { cursor: pointer; color: var(--cx-dim); }

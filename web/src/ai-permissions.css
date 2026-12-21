@@ -244,6 +244,7 @@
 .cx-composer-area .cx-stop-share { width: 100%; margin-bottom: 6px; border-color: currentColor; }
 
 .action-request { grid-template-columns:minmax(0,1fr); font-size:var(--meta-size); }
+.action-request :is(bdi,small,span) { min-width:0; overflow-wrap:anywhere; }
 .action-request :is(label,strong), .action-grants h3 { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .action-request :is(input,select) { min-width:0; width:100%; border:1px solid var(--line); padding:5px 7px; border-radius:5px; background:var(--surface); }
 .action-request :is(pre,code), .action-grants code { display:block; overflow-wrap:anywhere; white-space:pre-wrap; font:400 var(--hint-size)/1.45 var(--code); user-select:text; }
@@ -251,33 +252,14 @@
 .action-request small, .action-grants small { font-size:var(--hint-size); color:var(--soft); }
 .ai-permissions #permission-online { scrollbar-gutter: auto; }
 .action-grants { min-width: 0; flex: none; font-size: var(--meta-size); }
-.action-grants section { padding-bottom: 16px; }
-.action-grants section + section { border-top: 1px solid var(--line); padding-top: 16px; }
 .action-grants h3 { font: 620 var(--ui-text)/1.45 var(--body); margin: 0; }
 .action-grants h3 svg { color: var(--green); }
 .grant-heading, .grant-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .grant-heading { margin-bottom: 8px; }
-.grant-heading .grant-secondary { margin-inline-start: auto; }
-.grant-default { padding-top: 12px; border-top: 1px solid var(--line); }
-.grant-item {
-  padding-block: 9px; display: grid; align-items: center; gap: 6px;
-  grid-template-columns: minmax(0, 1fr) auto auto auto; overflow-wrap: anywhere;
-}
-.grant-item + .grant-item { border-top: 1px solid var(--line); }
-.grant-item code { color: var(--soft); margin: 2px 0; }
-.grant-state {
-  font-size: var(--hint-size); background: var(--mint); color: var(--soft);
-  border-radius: 5px; padding: 3px 7px; white-space: nowrap;
-}
-.grant-state[data-mode=allow] { color: var(--selected-ink); }
-.grant-state[data-mode=block], .grant-item button:last-child:hover {
-  background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red);
-}
 .action-grants button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   font-size: inherit; color: var(--soft); padding: 6px; border-radius: 5px;
 }
-.action-grants .grant-secondary { padding: 5px 10px; color: var(--selected-ink); border: 1px solid var(--line); }
 .action-grants button:hover:enabled { background: var(--mint); }
 .grant-edit fieldset {
   border: 0; margin: 0; padding: 4px 0 0; display: grid; grid-template-columns: minmax(0, 1fr);
@@ -289,21 +271,47 @@
   padding: 5px 9px; min-height: calc(32 * var(--u)); border: 1px solid var(--line); border-radius: 5px;
 }
 .grant-edit input:is([type=checkbox], [type=radio]) { margin: 0; accent-color: var(--green); }
-.grant-input, .grant-pair { display: grid; align-items: end; gap: 10px; grid-template-columns: minmax(0, 1fr) auto; }
-.grant-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.grant-sync { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.grant-edit .grant-site, .grant-policies label { display: flex; align-items: center; gap: 7px; }
-.grant-policies { display: flex; flex-wrap: wrap; gap: 6px; }
-.grant-policies label { padding: 6px 10px; color: var(--soft); border-radius: 5px; cursor: pointer; }
-.grant-policies label:has(:checked) { background: var(--mint); color: var(--selected-ink); }
-.grant-policies label[data-mode=block]:has(:checked) { color: var(--red); }
+.grant-pair { display: grid; align-items: end; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .action-grants [role=alert] { margin: 0; color: var(--red); overflow-wrap: anywhere; }
 .grant-footer { justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 12px; }
 .action-grants .grant-save { background: var(--green); color: var(--on-accent); padding-inline: 16px; }
 .action-grants .grant-save:hover:enabled { background: var(--green-hover); }
 @media (max-width: 480px) {
   .grant-pair { grid-template-columns: minmax(0, 1fr); }
-  .grant-item { grid-template-columns: 1fr auto auto; }
-  .grant-item > div { grid-column: 1 / -1; }
-  .grant-state { justify-self: start; }
+}
+
+.site-accounts { container-type: inline-size; }
+.account-services { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; }
+.account-services button {
+  border: 1px solid var(--line); color: var(--ink); padding-block: 10px;
+  font-weight: 550; overflow-wrap: anywhere;
+}
+.account-services button svg, .account-row > svg { color: var(--green); flex: none; }
+.site-accounts .permission-note { margin: 9px 0; }
+.site-accounts .account-title { margin: 18px 0 5px; }
+.account-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
+  gap: 7px 10px; padding-block: 11px; border-top: 1px solid var(--line);
+}
+.account-info { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.account-info > div, .account-buttons, .account-extra, .account-methods {
+  display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap;
+}
+.account-info [data-ok=true] { color: var(--selected-ink); }
+.account-buttons { gap: 2px; }
+.account-extra { grid-column: 2 / -1; font-size: var(--hint-size); }
+.account-extra span { flex: 1 1 160px; }
+.account-extra .account-remove { color: var(--red); }
+.account-form small { line-height: 1.55; overflow-wrap: anywhere; }
+.account-methods button { padding: 6px 10px; }
+.account-methods button[aria-pressed=true] { background: var(--mint); color: var(--selected-ink); font-weight: 600; }
+.account-device { display: grid; justify-items: center; gap: 12px; padding: 14px 0; text-align: center; }
+.account-device code { font-size: 1.5em; letter-spacing: .1em; user-select: all; }
+.account-device a { color: var(--selected-ink); text-decoration: underline; }
+.account-spin { animation: account-spin .85s linear infinite; }
+@keyframes account-spin { to { transform: rotate(360deg); } }
+@container (max-width: 470px) {
+  .account-services { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .account-row { grid-template-columns: auto minmax(0,1fr); }
+  .account-buttons { grid-column: 2; }
 }

@@ -96,6 +96,7 @@ export function ResearchTabs({
       actions: [
         {
           label: t("在新窗口打开"),
+          navigation: true,
           run: () => update((old) => openFile(old, tab.path, true)),
         },
         ...(chatFile || sources.every(s => s && ("path" in s || s.kind === "work" || (s.kind === "build" && s.display))) ? [{

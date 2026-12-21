@@ -1,5 +1,10 @@
 const english: Record<string, string> = {
-  "Git 与网站": "Git & web",
+  "模型拒绝了所选思考深度。请选择默认或其他可用档位。": "The model rejected this reasoning effort. Choose Default or another supported level.",
+  "输入超出模型的上下文长度。请缩短输入或减少附件。": "The input exceeds the model's context length. Shorten the input or remove attachments.",
+  "请检查当前连接是否支持所选模型。": "Check that this connection supports the selected model.",
+  "模型拒绝了工具定义。请检查连接协议。": "The model rejected the tool definitions. Check the connection protocol.",
+  "账号与网站": "Accounts & websites",
+  "使用已连接的网页账号打开此页面": "Open this page using the connected website account.",
   "授权已失效": "This permission is no longer available.",
   "请输入有效的访问令牌": "Enter a valid access token.",
   "不支持此授权方式": "This authentication method is not supported.",
@@ -100,6 +105,24 @@ const english: Record<string, string> = {
   "暂时无法读取网页": "Page unavailable",
   "可以跳过此页，或在浏览器中打开后提供允许分享的摘录。无需填写登录信息。": "Skip this page, or open it in your browser and share a permitted excerpt. No sign-in details are needed.",
   "网站需要授权": "Website access required",
+  "等待你完成网站验证": "Waiting for website verification",
+  "网站要求跳转到其他域名。请先核对登录页面。": "The site redirects to another domain. Check the sign-in page before proceeding.",
+  "网站拒绝访问。请检查账号权限或完成人机验证。": "Access denied. Check your account permissions or complete the website’s verification.",
+  "此页可能需要订阅。请确认你有访问权限。": "A subscription may be required. Check that you have access.",
+  "网站需要你登录或完成验证。": "The website needs you to sign in or complete verification.",
+  "在验证窗口操作，回到原网站后，在这里点「已完成，继续」。不要在对话中输入密码或验证码。": "Complete the steps in the verification window. When you’re back on the original site, select “Done, continue” here. Keep passwords and codes out of chat.",
+  "只验证登录状态，不会重复点击或填写表单。": "Only sign-in is checked. Clicks and form entries won’t be repeated.",
+  "继续后会将目标网页的可见内容提供给模型。": "Continuing shares the visible content of the requested page with the model.",
+  "此窗口仅用于本次验证，继续后会将目标网页的可见内容提供给模型。": "This window is temporary. Continuing shares the visible content of the requested page with the model.",
+  "已完成，继续": "Done, continue",
+  "打开验证窗口": "Open verification window",
+  "返回验证窗口": "Return to window",
+  "请先打开验证窗口": "Open the verification window first.",
+  "请先完成网站验证": "Complete website verification first.",
+  "正在验证…": "Checking…",
+  "前往账号与网站": "Open Accounts & websites",
+  "请连接或重新登录对应账号，然后回到对话继续。": "Connect or sign in again, then return to chat to continue.",
+  "请先在 Mac 版 Atlas 中打开此对话完成验证。": "Open this chat in Atlas for Mac to complete verification.",
   "查看请求地址": "View requested URL",
   "可在网站上登录，再提供获准分享的内容。Atlas 不会读取浏览器的登录状态。": "You can sign in on the site and share an authorized excerpt. Atlas cannot use your browser session.",
   "提供摘录": "Share excerpt",
@@ -2900,6 +2923,10 @@ export const localeTag = () => (active === "en" ? "en-US" : "zh-CN");
 export function t(value: any, fields?: Record<string, string | number>) {
   if (typeof value !== "string") return value;
   const key = value.trim();
+  if (active === "en" && key.startsWith("模型返回 HTTP ")) {
+    const error = /^模型返回 (HTTP \d{3})(?: · (.+))?$/.exec(key);
+    if (error) return "Model returned " + error[1] + (error[2] ? " · " + (english[error[2]] || error[2]) : "");
+  }
   const text =
     active === "en" && Object.hasOwn(english, key)
       ? value.replace(key, () => english[key])
