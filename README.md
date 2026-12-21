@@ -38,6 +38,7 @@ Research Atlas 是一款在 Mac 上管理文献、运行科研代码、撰写论
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock
 (cd web && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build)
+chmod u+x atlasctl
 ./atlasctl start
 ```
 
