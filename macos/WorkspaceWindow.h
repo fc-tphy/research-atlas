@@ -60,6 +60,21 @@ static NSScreen *AtlasPresentedScreen(NSRect rect) {
     return nil;
 }
 
+// Use the display actually presenting Atlas, including a window whose
+// AppKit frame hasn't caught up yet. Transfer neither parentage nor focus.
+static void AtlasPlaceSiteWindow(NSWindow *window, NSWindow *anchor) {
+    if (!window || !anchor || window == anchor || window.visible) return;
+    NSScreen *screen = AtlasPresentedScreen(AtlasPresentedFrame(anchor)) ?: anchor.screen;
+    if (!screen) return;
+    NSRect area = screen.visibleFrame, frame = window.frame;
+    if (NSIsEmptyRect(area) || NSContainsRect(area, frame)) return;
+    frame.size.width = MIN(NSWidth(frame), NSWidth(area));
+    frame.size.height = MIN(NSHeight(frame), NSHeight(area));
+    frame.origin = NSMakePoint(floor(NSMidX(area) - NSWidth(frame)/2),
+                               floor(NSMidY(area) - NSHeight(frame)/2));
+    [window setFrame:frame display:NO animate:NO];
+}
+
 @interface AtlasWorkspaceWindow : NSObject
 @property (nonatomic, weak) NSWindow *window;
 @property (nonatomic, weak) NSTimer *drag;

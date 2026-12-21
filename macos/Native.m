@@ -92,20 +92,28 @@ static napi_value fonts(napi_env env, napi_callback_info info) {
 }
 
 // Main-process only. No renderer IPC or permission to monitor other windows.
-static napi_value setupWindow(napi_env env, napi_callback_info info) {
-    size_t count = 2, length = 0;
-    napi_value args[2], result;
-    napi_get_cb_info(env, info, &count, args, NULL, NULL);
+static NSWindow *AtlasWindowHandle(napi_env env, napi_value value) {
     void *pointer = NULL;
-    if (!count || !NSThread.isMainThread ||
-        napi_get_buffer_info(env, args[0], &pointer, &length) != napi_ok || length != sizeof(NSView *)) {
+    size_t length = 0;
+    bool buffer = false;
+    if (napi_is_buffer(env, value, &buffer) != napi_ok || !buffer ||
+        napi_get_buffer_info(env, value, &pointer, &length) != napi_ok || length != sizeof(NSView *)) return nil;
+    return ((__bridge NSView *)*(void **)pointer).window;
+}
+
+static napi_value setupWindow(napi_env env, napi_callback_info info) {
+    size_t count = 3;
+    napi_value args[3], result;
+    napi_get_cb_info(env, info, &count, args, NULL, NULL);
+    NSWindow *window = count && NSThread.isMainThread ? AtlasWindowHandle(env, args[0]) : nil;
+    if (!window) {
         napi_throw_error(env, NULL, "Invalid workspace window");
         return NULL;
     }
-    NSWindow *window = ((__bridge NSView *)*(void **)pointer).window;
     static char key;
     AtlasWorkspaceWindow *owner = objc_getAssociatedObject(window, &key);
-    if (!owner && window) {
+    if (!owner) {
+        if (count > 2) AtlasPlaceSiteWindow(window, AtlasWindowHandle(env,args[2]));
         owner = [[AtlasWorkspaceWindow alloc] initWithWindow:window];
         objc_setAssociatedObject(window, &key, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

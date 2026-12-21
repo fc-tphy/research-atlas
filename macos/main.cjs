@@ -25,7 +25,7 @@ const config = join(profile, 'library.json')
 const standard = join(profile, 'Workspace', 'data')
 const secure = {nodeIntegration:false, nodeIntegrationInWorker:false, contextIsolation:true,
                 sandbox:true, webSecurity:true, webviewTag:false, spellcheck:false}
-let library, origin, channel, main, closing=false, leaving=false, switching, failed=false
+let library, origin, channel, main, accountSites, closing=false, leaving=false, switching, failed=false
 let zh = false, backendEnv, restoring=false, migration, childExited, transferring=false
 const t = (en, cn) => zh ? cn : en
 const show = () => {
@@ -193,7 +193,10 @@ function menu() {
       {label:t('Toggle Focus Mode','切换专注模式'),
        click:()=>{ if (main && !main.isDestroyed() && trusted(main.webContents.getURL())) main.webContents.send('atlas-toggle-focus') }},
       {label:t('Fill or Restore Current Display','铺满当前屏幕或还原'), accelerator:'Cmd+Ctrl+M',
-       click:()=>{ if (main && !main.isDestroyed()) native.setupWindow(main.getNativeWindowHandle(),true) }},
+       click:()=>{
+         const win = BrowserWindow.getFocusedWindow()
+         if (win && !win.isDestroyed()) native.setupWindow(win.getNativeWindowHandle(),true)
+       }},
       {role:'togglefullscreen'}
     ]},
     {role:'windowMenu'}
@@ -263,14 +266,23 @@ async function open(message) {
   origin = address
   zh = info.preferences.language === 'zh'
   const key = profileData().partitions?.[library] || keyFor(library)
-  app.on('web-contents-created',(_,contents)=>protect(contents))
+  accountSites = require('./account_sites.cjs').create({electron:require('electron'),profile,library:key,secure,t,
+    progress:data=>send({event:'site-transfer',...data})})
+  app.on('web-contents-created',(_,contents)=>{
+    if (!accountSites.owns(contents)) protect(contents)
+  })
+  // Attach before first show, including sign-in, verification, automated
+  // browsing and document windows. Never reposition a reused site window.
+  app.on('browser-window-created',(_,win)=>{
+    const anchor = main && !main.isDestroyed() && accountSites.owns(win.webContents) ? main : null
+    native.setupWindow(win.getNativeWindowHandle(),false,anchor?.getNativeWindowHandle())
+  })
   main = new BrowserWindow({
     title:'Research Atlas',width:1450,height:940,minWidth:720,minHeight:480,
     titleBarStyle:'hiddenInset',trafficLightPosition:{x:12,y:10},
     show:false,backgroundColor:'#fafafa',
     webPreferences:{...secure,preload:join(__dirname,'editor_paste.cjs'),partition:'persist:atlas-'+key}
   })
-  native.setupWindow(main.getNativeWindowHandle())
   main.webContents.setUserAgent(main.webContents.getUserAgent()+' AtlasDesktop/'+app.getVersion())
   const session = main.webContents.session
   session.setPermissionCheckHandler((wc,permission,url)=>trusted(url) && ['clipboard-sanitized-write','fullscreen','display-capture','notifications'].includes(permission))
@@ -285,6 +297,8 @@ async function open(message) {
 }
 async function action(name, o) {
   switch(name) {
+    case 'siteAccount': return accountSites.handle(o)
+    case 'atlasUI': return require('./atlas_controls.cjs').operate(main, o, trusted)
     case 'libraries': return libraryAction(o)
     case 'fonts': return native.fonts()
     case 'share':
@@ -426,7 +440,10 @@ function run() {
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance',show)
-  app.on('activate',show)
+  app.on('activate',()=>{
+    const focused=BrowserWindow.getFocusedWindow()
+    if (!focused || focused===main) show()
+  })
   app.on('window-all-closed',()=>{})
   app.on('before-quit',event=>{
     if (transferring) { event.preventDefault(); return }

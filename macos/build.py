@@ -84,7 +84,7 @@ def asar(resources):
     data = b""
     files = {}
     sources = {name: (HERE / name).read_bytes()
-               for name in ("main.cjs","service_channel.cjs","editor_paste.cjs")}
+               for name in ("main.cjs","service_channel.cjs","editor_paste.cjs","account_sites.cjs","site_controls.cjs","atlas_controls.cjs")}
     for name, body in {"package.json": json.dumps(manifest).encode(), **sources}.items():
         checksum = hashlib.sha256(body).hexdigest()
         if len(body) > 4194304:
