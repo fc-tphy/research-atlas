@@ -76,7 +76,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Research Atlas",
-    version="1.6.123",
+    version="1.6.124",
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
@@ -166,7 +166,7 @@ async def conflict(req, exc):
 def health():
     return {
         "status": "ok",
-        "version": "1.6.123",
+        "version": "1.6.124",
         "data": str(data_dir().relative_to(ROOT)),
     }
 
@@ -283,7 +283,7 @@ def bootstrap():
             "templates": documents.TEMPLATES,
             "sample": data_dir().name == "demo",
             "data": str(data_dir().relative_to(ROOT)),
-            "version": "1.6.123",
+            "version": "1.6.124",
             "library_id": c.execute("SELECT id FROM catalog_info").fetchone()[0],
         }
 

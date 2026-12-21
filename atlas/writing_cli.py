@@ -94,7 +94,7 @@ class Bridge:
             return {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "atlas-writing", "version": "1.6.123"},
+                "serverInfo": {"name": "atlas-writing", "version": "1.6.124"},
             }
         if method == "ping":
             return {}
