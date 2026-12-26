@@ -37,7 +37,7 @@ The [test build](https://github.com/fc-tphy/research-atlas/releases) targets **A
 3. Check for `OK`. Open the disk image and drag **Research Atlas** into **Applications**. If macOS blocks launch, verify the source before following [Apple's guidance](https://support.apple.com/en-us/102445).
 
 ```sh
-shasum -a 256 -c Research-Atlas-1.6.124-arm64.dmg.sha256
+shasum -a 256 -c Research-Atlas-1.6.156-arm64.dmg.sha256
 ```
 
 Reading, local notes and basic editing work without AI. Bring the interpreters, compilers, TeX distribution or server access you need for your projects. Some tools require a separate license or account. See the [user guide](docs/guide.md) for setup, data locations, backups and troubleshooting.
@@ -77,7 +77,7 @@ Research Atlas 是一款科研桌面工作台，把读文献、跑计算、写�
 3. 确认结果为 `OK`，打开磁盘映像，把 **Research Atlas** 拖到「应用程序」。若系统阻止打开，请先确认下载来源，再参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
 
 ```sh
-shasum -a 256 -c Research-Atlas-1.6.124-arm64.dmg.sha256
+shasum -a 256 -c Research-Atlas-1.6.156-arm64.dmg.sha256
 ```
 
 阅读、本地笔记和基本编辑无需 AI 账号。计算和编译需按项目准备相应的解释器、编译器、TeX 发行版或服务器环境，部分引擎需要单独的许可。详见[中文操作手册](docs/guide.zh-CN.md)。
