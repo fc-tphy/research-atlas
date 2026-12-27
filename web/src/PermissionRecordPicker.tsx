@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import { treeLevel } from "./treeLevel";
 import React, { useEffect, useState } from "react";
 import {
@@ -192,7 +193,7 @@ function FolderMembers({
                     title={[row.title, detail].filter(Boolean).join("\n")}
                     onClick={() => choose(row.id)}
                   >
-                    <span>{row.title}</span>
+                    <span><WorkTitle text={row.title} /></span>
                     {detail && <small>{detail}</small>}
                   </button>
                 );

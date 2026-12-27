@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef } from "react";
+import React, { useMemo, useRef } from "react";
 import { EditorView } from "@codemirror/view";
 import {
   undo,
@@ -19,6 +19,8 @@ import { openSearchPanel, gotoLine } from "@codemirror/search";
 import { sourceLanguage, languageNames } from "./researchLanguages";
 import { tr } from "./writingUtils";
 import { fileChatAction, useDesk, type EntryAction } from "./workspaceUI";
+import { moreActions } from "./MenuOptions";
+export { moreActions };
 
 export type EditorActions = (view: EditorView) => EntryAction[];
 type Context = {
@@ -33,62 +35,6 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const mod = mac ? "⌘" : "Ctrl+";
 const desktop = navigator.userAgent.includes("AtlasDesktop/");
 
-function Options({
-  items,
-  rect,
-  label,
-  close,
-}: {
-  items: EntryAction[];
-  rect: DOMRect;
-  label: string;
-  close: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = ref.current!;
-    const x =
-      rect.right + node.offsetWidth + 6 < innerWidth
-        ? rect.right - 2
-        : rect.left - node.offsetWidth + 2;
-    node.style.left =
-      Math.max(6, Math.min(x, innerWidth - node.offsetWidth - 6)) + "px";
-    node.style.top =
-      Math.max(6, Math.min(rect.top - 4, innerHeight - node.offsetHeight - 6)) +
-      "px";
-  }, [rect]);
-  return (
-    <div
-      ref={ref}
-      role="menu"
-      aria-label={label}
-      className="resource-menu editor-menu"
-    >
-      {items.map((item) => (
-        <button
-          role="menuitem"
-          key={item.label}
-          disabled={item.disabled}
-          data-divider={item.divider || undefined}
-          onClick={() => {
-            close();
-            item.run?.();
-          }}
-        >
-          {item.label}
-          {item.shortcut && <kbd aria-hidden="true">{item.shortcut}</kbd>}
-        </button>
-      ))}
-    </div>
-  );
-}
-export function moreActions(label: string, items: EntryAction[]): EntryAction {
-  return {
-    label,
-    submenu: true,
-    preview: (rect, close) => <Options {...{ items, rect, label, close }} />,
-  };
-}
 function surround(view: EditorView, before: string, after: string) {
   const { state } = view;
   const { from, to } = state.selection.main;

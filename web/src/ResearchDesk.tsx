@@ -1,3 +1,6 @@
+import { canStartDrag } from "./primaryDrag";
+import { listenForFile } from "./linkTargets";
+import { visiblePoll } from "./visiblePoll";
 import { useDesk } from "./workspaceUI";
 import { ThemeBackdrop } from "./appearance";
 import { atButton, Nearby, NearbyTitle } from "./Nearby";
@@ -784,7 +787,7 @@ function TreeSizer({
         );
       }}
       onPointerDown={(e) => {
-        if (e.button === 0) {
+        if (canStartDrag(e)) {
           e.preventDefault();
           if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
         }
@@ -794,7 +797,10 @@ function TreeSizer({
           setDragWidth(widthAt(e.clientX));
       }}
       onPointerUp={(e) => {
-        if (!e.nativeEvent.isTrusted) return rememberWidth(widthAt(e.clientX));
+        if (!e.nativeEvent.isTrusted) {
+          if (canStartDrag(e)) rememberWidth(widthAt(e.clientX));
+          return;
+        }
         if (e.currentTarget.hasPointerCapture(e.pointerId)) {
           rememberWidth(widthAt(e.clientX));
           e.currentTarget.releasePointerCapture(e.pointerId);
@@ -898,15 +904,7 @@ function ProjectWorkspace({
   }
   useEffect(() => {
     if (!treeVisible || !data.available) return;
-    const update = () => {
-      if (document.visibilityState === "visible") tick((n) => n + 1);
-    };
-    window.addEventListener("focus", update);
-    const timer = window.setInterval(update, 5000);
-    return () => {
-      window.removeEventListener("focus", update);
-      window.clearInterval(timer);
-    };
+    return visiblePoll(() => tick((n) => n + 1), 5000, { focus: true });
   }, [treeVisible, data.available]);
   // The project snapshot already contains the root directory. Reuse it until
   // a file operation, a focus event or the existing polling interval refreshes it.
@@ -922,20 +920,23 @@ function ProjectWorkspace({
       setRootRows([]);
       return;
     }
-    let live = true;
+    const controller = new AbortController();
     api(
       prefix + "/tree?" + new URLSearchParams({ folder_key: data.folder_key }),
+      "GET", undefined, controller.signal,
     )
       .then((rows) => {
-        if (live) setRootRows(rows);
+        if (controller.signal.aborted) return;
+        setRootRows((old) => old?.length === rows.length &&
+          rows.every((r, i) => r.path === old[i].path && r.stamp === old[i].stamp && r.dir === old[i].dir)
+          ? old : rows);
       })
       .catch((e) => {
-        if (live && e.status === 404) reload();
-        else if (live) onError(e.message);
+        if (controller.signal.aborted) return;
+        if (e.status === 404) reload();
+        else onError(e.message);
       });
-    return () => {
-      live = false;
-    };
+    return () => controller.abort();
   }, [prefix, treeTick, data.files, data.available, data.folder_key]);
   const fileFormAt = (initial: string, parent: string) =>
     B({ initial, parent });
@@ -1042,6 +1043,16 @@ function ProjectWorkspace({
     },
     [machines.select],
   );
+  const [linkFocus, setLinkFocus] = useState<{path:string; page:number} | null>(null);
+  useEffect(() => {
+    if (linkFocus && linkFocus.path !== active) setLinkFocus(null);
+  }, [active,linkFocus]);
+  useEffect(() => listenForFile("research", pid, ({relative,page}) => {
+    if (!data.available || machines.active || relative.startsWith(":")) return false;
+    show(relative);
+    setLinkFocus(page ? {path:relative,page} : null);
+    return true;
+  }), [pid, show, data.available, machines.active]);
   const onTexOutput = useCallback((source: string, output: string) => {
     S((old) =>
       old.tabs.some((t) => t.path === source)
@@ -1090,8 +1101,13 @@ function ProjectWorkspace({
         ) : path.startsWith(folderPrefix) ? (
           <ProjectTable
             catalog={catalog}
+            readerSlot={pane.id}
             id={path.slice(folderPrefix.length)}
-            open={(r) => show(paperPrefix + r.id)}
+            open={(r) => {
+              if (!r.asset) return show(paperPrefix + r.id);
+              machines.select("");
+              S(old => openFile({ ...old, active: slot }, paperPrefix + r.id));
+            }}
             side={(r) => openSide(paperPrefix + r.id)}
             close={closePane}
             navigate={open}
@@ -1114,6 +1130,7 @@ function ProjectWorkspace({
           />
         ) : (
           <ResearchDocument
+            linkPage={layout.active === slot && linkFocus?.path === path ? linkFocus : undefined}
             initial={handoff.initial(path)}
             onPdfOpened={handoff.consumed}
             read={read}

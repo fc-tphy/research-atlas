@@ -1,5 +1,6 @@
+import { canStartDrag } from "./primaryDrag";
 import { useSourceSelection } from "./useSourceSelection";
-import { shareFile } from "./FileShare";
+import { downloadProjectFile, shareFile } from "./FileShare";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Paperclip,
@@ -158,6 +159,12 @@ export function ExplorationTree({
           show("sourceMenu", s, e, "", ids);
         }}
         onKeyDown={(e) => {
+          if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+            e.preventDefault();
+            e.stopPropagation();
+            show("sourceMenu", s, e, "", rows.context(s.id));
+            return;
+          }
           if (e.key === "Enter") {
             e.preventDefault();
             openItem(s, e.ctrlKey || e.metaKey);
@@ -252,6 +259,7 @@ export function ExplorationTree({
         share={(paths) => shareFile(paths.map(path => ({
           kind: "exploration", id: view.id, path,
         })))}
+        download={(path) => act(() => downloadProjectFile({ kind: "exploration", id: view.id, path }))}
         reveal={reveal}
         openRoot={() =>
           act(() => api(base + "/reveal", "PUT", { open_folder: true }))
@@ -398,13 +406,16 @@ export function ExplorationTree({
                       className="ex-attachment-group"
                       expanded={expanded}
                       toggle={toggle}
-                      onClick={() => {
-                        if (g.id !== "@unassigned") select(g.id);
+                      onClick={(e) => {
+                        if (g.id === "@unassigned") {
+                          if (e.detail < 2) toggle();
+                          return;
+                        }
+                        select(g.id);
                         if (!expanded) toggle();
                       }}
                       onDoubleClick={() => {
                         if (g.id !== "@unassigned") openItem(items.get(g.name));
-                        else toggle();
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -475,7 +486,7 @@ export function ExplorationTree({
           }}
           onDoubleClick={() => commit(224)}
           onPointerDown={(e) => {
-            if (e.button === 0) {
+            if (canStartDrag(e)) {
               e.preventDefault();
               if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
             }
@@ -490,7 +501,7 @@ export function ExplorationTree({
               );
           }}
           onPointerUp={(e) => {
-            if (!e.nativeEvent.isTrusted)
+            if (!e.nativeEvent.isTrusted && canStartDrag(e))
               commit(clamp(e.clientX - e.currentTarget.parentElement.getBoundingClientRect().left));
           }}
           onLostPointerCapture={(e) => { if (e.nativeEvent.isTrusted) commit(width); }}

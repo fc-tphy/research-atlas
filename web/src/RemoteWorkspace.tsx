@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -1628,6 +1629,8 @@ function Remote({
                       path: context.path,
                       folder: context.folder,
                     }),
+                  name: () => void navigator.clipboard.writeText(base(context.path)).catch(handle),
+                  duplicate: () => setAction("copy", context.path, context.folder),
                   rename: () => setAction("move", context.path, context.folder),
                   trash: () => setAction("trash", context.path, context.folder),
                   relative: () =>
@@ -1700,7 +1703,7 @@ function Remote({
         }
         update={update}
         nameOf={base}
-        chatFile={sendRemote}
+        chatFiles={sharing ? (paths) => desk.sendToChat(remoteFileClip(chatHost, paths)) : undefined}
         shareTarget={() => undefined}
         reveal={reveal}
       />
@@ -1799,6 +1802,7 @@ function Remote({
               }
             }}
             onPointerDown={(e) => {
+              if (!canStartDrag(e)) return;
               const grip = e.currentTarget,
                 start = e.clientY,
                 panel = grip.parentElement,

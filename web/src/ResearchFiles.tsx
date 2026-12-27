@@ -1,7 +1,10 @@
+import { canStartDrag } from "./primaryDrag";
+import { visiblePoll } from "./visiblePoll";
 import { FileMarkdown, relativeFile } from "./FileMarkdown";
+import { MarkdownViewport } from "./markdownViewport";
 import { FileImage } from "./FileImage";
 import { isImageFile, isTableFile, isMarkdownFile } from "./fileTypes";
-import { useReaderPosition } from "./readerPosition";
+import { projectPaperKey, useReaderPosition } from "./readerPosition";
 import { onDemand } from "./onDemand";
 import { shareActions } from "./FileShare";
 import { useSourceSelection } from "./useSourceSelection";
@@ -115,6 +118,7 @@ function openDocument(
 }
 
 export function ResearchDocument({
+  linkPage,
   initial,
   remote,
   onRemoteEdit,
@@ -206,6 +210,8 @@ export function ResearchDocument({
     [reloadFile, R] = useState(0);
   const [discard, confirmDiscard] = useState(false);
   const textRef = useRef<EditorView>(null);
+  const viewport = useMemo(() => new MarkdownViewport(), [key]);
+  const proseSelection = useRef<{anchor: number; head: number}>(null);
   const currentDraft = useRef(draft);
   useEffect(() => {
     function receive(event: Event) {
@@ -312,6 +318,18 @@ export function ResearchDocument({
   const markedScript = !!cells.length && !cellBased && !pluto;
   const structured = !!cells.length && (markedScript ? source : !source);
   const proseFile = [".md", ".rmd", ".qmd"].includes(file?.type);
+  function switchView(reading: boolean, code = source) {
+    if (proseFile && (preview !== reading || source !== code)) {
+      const editor = !preview && !structured ? textRef.current : null;
+      viewport.capture(editor);
+      if (editor) {
+        const { anchor, head } = editor.state.selection.main;
+        proseSelection.current = { anchor, head };
+      }
+      V(reading);
+    }
+    setSource(code);
+  }
   const fallbackFamily =
     cells[codeIndex]?.kind !== "代码" &&
     (cellFamily(cells.find((c) => cellFamily(c))) ||
@@ -434,7 +452,6 @@ export function ResearchDocument({
     if (remote || !file?.stamp || isSnapshot) return;
     let live = true;
     const check = async () => {
-      if (document.visibilityState !== "visible") return;
       try {
         const disk = await api(
           prefix + "/file?metadata=true&path=" + encodeURIComponent(path),
@@ -452,12 +469,10 @@ export function ResearchDocument({
         if (live) E(e.message);
       }
     };
-    const timer = window.setInterval(check, 5000);
-    window.addEventListener("focus", check);
+    const stop = visiblePoll(check, 5000, { focus: true });
     return () => {
       live = false;
-      clearInterval(timer);
-      window.removeEventListener("focus", check);
+      stop();
     };
   }, [file?.stamp, prefix, path, dirty, isSnapshot]);
   async function save() {
@@ -884,7 +899,7 @@ export function ResearchDocument({
         run: () => execution.control("interrupt"),
       });
     if (proseFile) {
-      actions.push({ label: t("预览笔记"), run: () => V(true) });
+      actions.push({ label: t("预览笔记"), run: () => switchView(true) });
       if (!block)
         actions.push({
           label:
@@ -997,14 +1012,14 @@ export function ResearchDocument({
           <button
             type="button"
             aria-pressed={source}
-            onClick={() => setSource(true)}
+            onClick={() => switchView(false, true)}
           >
             {t("源码")}
           </button>
           <button
             type="button"
             aria-pressed={!source}
-            onClick={() => setSource(false)}
+            onClick={() => switchView(false, false)}
           >
             {t(isPackage ? "程序包" : tabular ? "表格预览" : file.type === ".svg" ? "预览" : "可视编辑")}
           </button>
@@ -1016,7 +1031,7 @@ export function ResearchDocument({
               (markedScript ? !source : source) ? "单元视图" : "Notebook 源码"
             }
             selected={markedScript ? !source : source}
-            onClick={() => setSource(!source)}
+            onClick={() => switchView(false, !source)}
           >
             <Code2 size={15} />
           </SmallAction>
@@ -1088,7 +1103,7 @@ export function ResearchDocument({
         <SmallAction
           label={preview ? "编辑笔记" : "预览笔记"}
           selected={preview}
-          onClick={() => V(!preview)}
+          onClick={() => switchView(!preview)}
         >
           {preview ? <Pencil size={14} /> : <Eye size={15} />}
         </SmallAction>
@@ -1212,6 +1227,10 @@ export function ResearchDocument({
       onReady={(view) => {
         textRef.current = view;
         activeEditor.current = { index: null, view };
+        if (proseFile && viewport.restore(view) && proseSelection.current) {
+          const { anchor, head } = proseSelection.current, end = view.state.doc.length;
+          view.dispatch({ selection: { anchor: Math.min(anchor, end), head: Math.min(head, end) } });
+        }
       }}
       onChange={edit}
       onSelection={onSelection}
@@ -1376,6 +1395,7 @@ export function ResearchDocument({
         <>
           {!fileViewer && <header
             className="rs-doc-bar"
+            data-pane-drag
             data-book={notebookTools || undefined}
             data-prose={proseFile || undefined}
           >
@@ -1539,7 +1559,7 @@ export function ResearchDocument({
               separator={file.type === ".tsv" ? "\t" : ","}
             />
           ) : proseFile && preview ? (
-            <FileMarkdown path={path} text={draft} imageSource={mediaSource} openFile={openFile} />
+            <FileMarkdown viewport={viewport} path={path} text={draft} imageSource={mediaSource} openFile={openFile} />
           ) : file.type === ".ipynb" && file.text != null ? (
             <React.Suspense fallback={<Busy />}>
               <ResearchNotebook
@@ -1603,6 +1623,7 @@ export function ResearchDocument({
             <React.Suspense fallback={<Busy />}>
               <ResearchCellView
                 {...{ cells, draft, edit, locked, onSelection }}
+                viewport={proseFile ? viewport : undefined}
                 ext={file.type}
                 editorRuns={editorRuns}
                 rangeRuns={rangeRuns}
@@ -1683,7 +1704,7 @@ export function ResearchDocument({
           ) : image ? (
             <FileImage host={toolHost} url={url} name={file.name} />
           ) : file.type === ".pdf" ? (
-            <FilePdf bar={viewerBar} title={file.name} url={url} size={file.size} />
+            <FilePdf bar={viewerBar} title={file.name} url={url} size={file.size} linkPage={linkPage} />
           ) : (
             <FilePreview bar={viewerBar} name={file.name} version={file.stamp} target={remote
               ? { kind: "remote", id: remote.view, path }
@@ -1761,8 +1782,7 @@ export function ResearchPaper({
   const [paper, setPaper] = useState<Row | null>(null),
     [chosen, select] = useState("");
   const [error, fail] = useState("");
-  const key =
-    "atlas-project-paper:" + library + ":" + pid + ":" + slot + ":" + work;
+  const key = projectPaperKey(library, pid, slot, work);
   useEffect(() => {
     if (active && !chosen) onFile({ owner: pid, paper: work });
   }, [active, chosen, onFile, pid, work]);
@@ -2273,6 +2293,7 @@ export function ResearchRunPanel({
           }
         }}
         onPointerDown={(e) => {
+          if (!canStartDrag(e)) return;
           const grip = e.currentTarget,
             start = e.clientY,
             original = grip.parentElement.getBoundingClientRect().height,

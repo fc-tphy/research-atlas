@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -75,7 +76,7 @@ export function FolderNameHint() {
     hint.style.top = Math.max(8, top) + "px";
   }, [label]);
   return <><span ref={mount} hidden />{label && createPortal(
-    <div ref={popup} role="tooltip" translate="no" className="folder-name-hint">{label.textContent}</div>, label.closest("dialog") || document.body,
+    <div ref={popup} role="tooltip" translate="no" className="folder-name-hint">{label.dataset.workTitle ? <WorkTitle text={label.dataset.workTitle} /> : label.textContent}</div>, label.closest("dialog") || document.body,
   )}</>;
 }
 

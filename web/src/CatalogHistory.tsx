@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import React, { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, Button, ErrorLine, useLoad } from "./shared";
@@ -81,7 +82,7 @@ function Trash({ rev, act, refresh }: any) {
       {items?.length === 0 && <p>{t("回收站为空。")}</p>}
       {items?.map((w) => (
         <div key={w.id} className="setting-row">
-          <span className="grow">{w.title}</span>
+          <span className="grow"><WorkTitle text={w.title} /></span>
           <Button
             onClick={() =>
               act(async () => {

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { EditorView } from "@uiw/react-codemirror";
 import Answer from "./Answer";
+import type { MarkdownViewport } from "./markdownViewport";
 import { CellUsage } from "./CellUsage";
 import CellCodeEditor from "./CellCodeEditor";
 import Output, {
@@ -32,6 +33,7 @@ import type { Row } from "./shared";
 
 export type NativeResult = { source: string; job: Row };
 type Props = {
+  viewport?: MarkdownViewport;
   wolframSession?: WolframSession;
   cells: SourceCell[];
   draft: string;
@@ -68,12 +70,14 @@ function cadabraText(s: string) {
 }
 function NativeContent({
   cell: c,
+  sourceLine,
   wolfram,
   cadabra,
   pluto,
   imageSource,
 }: {
   cell: SourceCell;
+  sourceLine?: number;
   wolfram: boolean;
   cadabra: boolean;
   pluto: boolean;
@@ -128,13 +132,13 @@ function NativeContent({
   if (!cadabra && !pluto && c.from === 0)
     value = value.replace(
       /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/,
-      (_, yaml) => {
+      (block, yaml) => {
         const title = /^title:\s*["']?(.+?)["']?\s*$/m.exec(yaml)?.[1];
-        return title ? "# " + title + "\n\n" : "";
+        return (title ? "# " + title : "") + "\n".repeat(block.split("\n").length - 1);
       },
     );
   return (
-    <Answer run={{ answer: value }} open={() => {}} imageSource={imageSource} />
+    <Answer run={{ answer: value }} sourceLine={sourceLine} open={() => {}} imageSource={imageSource} />
   );
 }
 
@@ -196,6 +200,22 @@ export default function ResearchCellView(p: Props) {
     }
   }
   const sheet = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    p.viewport?.attach(sheet.current);
+    return () => p.viewport?.attach(null);
+  }, [p.viewport]);
+  const lines = useMemo(() => {
+    if (!p.viewport) return;
+    let line = 0, newline = p.draft.indexOf("\n");
+    const lineAt = (pos: number) => {
+      while (newline >= 0 && newline < pos) {
+        line++;
+        newline = p.draft.indexOf("\n", newline + 1);
+      }
+      return line;
+    };
+    return p.cells.map(c => ({ start: lineAt(c.from), end: lineAt(c.to) }));
+  }, [p.viewport, p.cells, p.draft]);
   const outline = wolfram
     ? p.cells.flatMap((c, i) => {
         if (
@@ -283,6 +303,7 @@ export default function ResearchCellView(p: Props) {
         const runnable = code ? p.canRun(c) : undefined;
         const richBox = wolfram && /^\s*(BoxData|RowBox)\[/.test(c.value);
         const showEditor = editing === i || (code && !richBox && !fold.has(i));
+        const range = lines && (code || showEditor) ? lines[i] : undefined;
         function extraActions(): EntryAction[] {
           const items: EntryAction[] = [];
           if (!p.locked && (wolfram || cadabra || pluto)) {
@@ -361,6 +382,8 @@ export default function ResearchCellView(p: Props) {
             data-kind={code ? "code" : output ? "output" : "prose"}
             data-active={active === i || undefined}
             data-native-index={i}
+            data-md-line={range && range.start - (code ? 1 : 0)}
+            data-md-end={range && range.end + (code ? 1 : 0)}
             data-running={p.executing === i || undefined}
             aria-label={t("单元 {n}", { n: i + 1 })}
             onPointerDownCapture={() => select(i)}
@@ -515,6 +538,7 @@ export default function ResearchCellView(p: Props) {
                 ) : (
                   <NativeContent
                     cell={c}
+                    sourceLine={lines?.[i].start}
                     wolfram={wolfram}
                     cadabra={cadabra}
                     pluto={pluto}

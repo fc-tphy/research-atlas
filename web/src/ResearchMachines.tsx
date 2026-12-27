@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import { useDesk } from "./workspaceUI";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -351,7 +352,7 @@ function MachineDivider({ save }: { save: (values: number[]) => void }) {
         "拖动调整高度 · 双击均分",
       )}
       onPointerDown={(e) => {
-        if (e.button || !e.isPrimary) return;
+        if (!canStartDrag(e)) return;
         e.preventDefault();
         drag.current = begin(e.currentTarget, e.clientY) || null;
         if (drag.current && e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);

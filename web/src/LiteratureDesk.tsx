@@ -1,3 +1,6 @@
+import { folderIndex } from "./folderIndex";
+import { AttachmentList } from "./AttachmentList";
+import { WorkTitle } from "./ChatText";
 import { usePositionWriter } from "./readerPosition";
 import { onDemand } from "./onDemand";
 import { shareActions } from "./FileShare";
@@ -39,15 +42,16 @@ import {
   Modal,
   Row,
   useLoad,
+  taskView,
 } from "./shared";
 import { createPortal } from "react-dom";
 import {
   AssistantToggle,
+  DockDivider,
   DetailsToggle,
   PanelSwitch,
   useDesk,
   useResourceList,
-  ResourceCollection,
   stored,
   remember,
 } from "./workspaceUI";
@@ -59,6 +63,7 @@ import { folderName, viewName } from "./catalogNames";
 import { useFolderDrag, type FolderMove } from "./folderDrag";
 import { FolderNameHint } from "./FolderNameHint";
 import { useReadingDock } from "./useReadingDock";
+import { copyAction, copyReferenceActions, splitActions } from "./MenuOptions";
 import { ReadingTabs } from "./ReadingTabs";
 import { useTabGroups } from "./TabGroups";
 import { Assistant } from "./Assistant";
@@ -149,7 +154,7 @@ const TabLabel = React.memo(function TabLabel({
   return <>
     <button aria-label={title}>
       {pinned ? <Bookmark size={12} /> : <FileText size={12} />}
-      <span data-folder-label translate="no">{title}</span>
+      <span data-folder-label data-work-title={title} translate="no"><WorkTitle text={title} /></span>
     </button>
     <button type="button" className="tab-dismiss" title={close}
       aria-label={close + " · " + title}>
@@ -188,71 +193,6 @@ function Tool({ icon: Icon, label, action, active }: any) {
     >
       <Icon size={17} />
     </button>
-  );
-}
-function Divider({ side, width, save }: any) {
-  const min = side === "right" ? 240 : 150;
-  function change(e: any) {
-    const x = e.clientX,
-      w =
-        e.currentTarget[
-          side === "right" ? "nextElementSibling" : "previousElementSibling"
-        ]?.getBoundingClientRect().width || width,
-      handle = e.currentTarget;
-    if (e.nativeEvent.isTrusted) handle.setPointerCapture(e.pointerId);
-    let next = w;
-    const move = (v: any) => {
-      next = Math.max(
-        min,
-        Math.min(650, w + (v.clientX - x) * (side === "left" ? 1 : -1)),
-      );
-      document
-        .querySelector<HTMLElement>(".literature-desk")
-        ?.style.setProperty("--" + side + "-width", next + "px");
-    };
-    const end = (v: PointerEvent) => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", end);
-      handle.removeEventListener("lostpointercapture", end);
-      if (v.type === "pointerup") save(next);
-      else
-        handle
-          .closest(".literature-desk")
-          ?.style.setProperty("--" + side + "-width", width + "px");
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", end);
-    handle.addEventListener("lostpointercapture", end);
-  }
-  return (
-    <div
-      className="desk-divider"
-      data-side={side}
-      role="separator"
-      tabIndex={0}
-      aria-label={tr("调整面板宽度")}
-      aria-orientation="vertical"
-      aria-valuemin={min}
-      aria-valuemax={650}
-      aria-valuenow={width}
-      onPointerDown={change}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          save(
-            Math.max(
-              min,
-              Math.min(
-                650,
-                width +
-                  (e.key === "ArrowRight" ? 20 : -20) *
-                    (side === "left" ? 1 : -1),
-              ),
-            ),
-          );
-        }
-      }}
-    />
   );
 }
 export function LiteratureDesk({
@@ -356,7 +296,7 @@ export function LiteratureDesk({
     mutations = useRef(0),
     lastClick = useRef<Row | null>(null),
     applied = useRef(false),
-    incomingRef = useRef(""),
+    incomingRef = useRef<{id: string; focus?: Row | null} | null>(null),
     layoutRef = useRef<any>({}),
     stateRef = useRef<any>(null);
   const [tick, Tick] = useState(0);
@@ -378,7 +318,7 @@ export function LiteratureDesk({
     l = st?.layout || {},
     tabs: Row[] = st?.tabs || [],
     groups: Row[] = st?.groups || [],
-    selectedNode = catalogTree?.nodes?.find((n) => n.id === node),
+    selectedNode = folderIndex(catalogTree?.nodes).byId.get(node),
     intent = selectedNode?.data.intent || selectedNode?.data.context || "",
     criteria: any = {
       view,
@@ -455,6 +395,12 @@ export function LiteratureDesk({
       else if (hit?.type === "fulltext") await read(w.id, hit.asset_id, hit);
       else await read(w.id);
     });
+  function manageAttachments(w: Row) {
+    return act(async () => {
+      const resolution = await endpoint("resolve", "POST", { work: w.id });
+      showFiles(w.id, { ...resolution, managing: true, workTitle: w.title });
+    });
+  }
   const resource = useResourceList({
     scope: catalogScope,
     rows: list?.items || [],
@@ -486,9 +432,11 @@ export function LiteratureDesk({
             new_pane: true,
           }),
       },
-      ...(selected.length > 1 || w.assets?.some(a => a.readable)
-        ? shareActions(selected.map(({id}) => ({ kind: "work", id, node: node || undefined })))
-        : []),
+      { label: tr("在总馆藏中打开"), run: () => revealInLibrary(w.id) },
+      {
+        label: tr("管理附件"), divider: true,
+        run: () => manageAttachments(w),
+      },
       {
         label: tr("在文件夹中显示"),
         run: () => act(() => resolveOriginal(w.id, revealLocally)),
@@ -497,16 +445,11 @@ export function LiteratureDesk({
         label: tr("将 PDF 另存为…"),
         run: () => act(() => resolveOriginal(w.id, savePdf, true)),
       }] : []),
-      { label: tr("在总馆藏中打开"), run: () => revealInLibrary(w.id) },
+      ...(selected.length > 1 || w.assets?.some(a => a.readable)
+        ? shareActions(selected.map(({id}) => ({ kind: "work", id, node: node || undefined })))
+        : []),
       {
-        label: tr("评分详情"),
-        run: () => {
-          ui.target([{ ...w, kind: "work", scope: intent }]);
-          ui.tab("scores");
-        },
-      },
-      {
-        label: tr("发送到 AI 对话"),
+        label: tr("发送到 AI 对话"), divider: true,
         run: () => {
           setPending({
             libraryWorks: selected.map((r) => r.id),
@@ -515,7 +458,11 @@ export function LiteratureDesk({
           showAI(true);
         },
       },
+      ...copyReferenceActions(selected),
+      { label: "BibTeX", preview: (anchor, close) =>
+        <CitationPopover ids={selected.map(r => r.id)} anchor={anchor} close={close}/> },
       ...(["copy", "move"] as const).map(mode => ({
+        divider: mode === "copy",
         label: tr(mode === "copy" ? "复制到…" : "移动到…"),
         run: () => {
           Dest("");
@@ -523,8 +470,6 @@ export function LiteratureDesk({
           M("filing");
         },
       })),
-      { label: "BibTeX", preview: (anchor, close) =>
-        <CitationPopover ids={selected.map(r => r.id)} anchor={anchor} close={close}/> },
       {
         label: tr("分析选中文献"),
         run: () => act(async () => {
@@ -543,7 +488,7 @@ export function LiteratureDesk({
         ? [
             ["remove", "从此目录移除"],
           ].map(([op, label]) => ({
-            label: tr(label),
+            label: tr(label), divider: true,
             run: () => chooseCmd(op),
           }))
         : []),
@@ -943,20 +888,22 @@ export function LiteratureDesk({
   }
   useEffect(() => {
     if (!incoming) {
-      incomingRef.current = "";
+      incomingRef.current = null;
       return;
     }
     if (!st) return;
-    const key = incoming.id + ":" + JSON.stringify(incomingFocus || {});
-    if (key !== incomingRef.current) {
-      incomingRef.current = key;
+    if (incomingRef.current?.id !== incoming.id || incomingRef.current?.focus !== incomingFocus) {
+      incomingRef.current = { id: incoming.id, focus: incomingFocus };
       if (incomingFocus?.acquire) {
         Sub(incoming.id);
         AttachmentVersion(incomingFocus.version || "");
         M("acquire");
         return;
       }
-      act(() => read(incoming.id, incomingFocus?.asset_id, incomingFocus));
+      // An open without a destination must preserve the saved reading position.
+      const positioned = incomingFocus && Object.entries(incomingFocus)
+        .some(([key, value]) => key !== "asset_id" && value != null);
+      act(() => read(incoming.id, incomingFocus?.asset_id, positioned ? incomingFocus : undefined));
     }
   }, [incoming?.id, incomingFocus, !!st]);
   const folderRequest = useRef<Row|null>(null);
@@ -1027,12 +974,8 @@ export function LiteratureDesk({
     Expand(getView(v, layoutRef.current).expanded || {});
     setDropTarget("");
   }
-  function pathTo(id: string, nodes: Row[] = tree?.nodes || []) {
-    const byId = new Map(nodes.map((r) => [r.id, r]));
-    const path: Row[] = [];
-    for (let n = byId.get(id); n && !path.includes(n); n = byId.get(n.parent))
-      path.unshift(n);
-    return path;
+  function pathTo(id: string, nodes = tree?.nodes) {
+    return folderIndex(nodes).path(id);
   }
   function changeView(v: string, requested?: string, keepReader = false) {
     setRevealWork("");
@@ -1091,7 +1034,7 @@ export function LiteratureDesk({
         view,
         [...(pref.path || [])]
           .reverse()
-          .find((id) => catalogTree.nodes.some((n) => n.id === id)) || "",
+          .find((id) => folderIndex(catalogTree.nodes).byId.has(id)) || "",
       );
       return;
     }
@@ -1373,9 +1316,9 @@ export function LiteratureDesk({
   const dirRequested = l.focus
       ? !!ui.focusPanels?.directory
       : (pendingPanels.dir ?? l.dir ?? !narrow),
-    aiVisible = l.focus
+    aiVisible = !taskView && (l.focus
       ? !!ui.focusPanels?.assistant
-      : (pendingPanels.assistant ?? l.assistant ?? !narrow),
+      : (pendingPanels.assistant ?? l.assistant ?? !narrow)),
     dirVisible = dirRequested && !(narrow && aiVisible),
     schemes: Row[] = treeResult?.data.views || [],
     activeView = schemes.find((x) => x.id === browseView);
@@ -1456,7 +1399,7 @@ export function LiteratureDesk({
     id: string,
     point?: React.MouseEvent,
   ) {
-    const folder = tree?.nodes.find((n) => n.id === id);
+    const folder = folderIndex(tree?.nodes).byId.get(id);
     const ops = folder
       ? [
           ["create", "新建下级目录"],
@@ -1473,6 +1416,7 @@ export function LiteratureDesk({
       origin,
       [
         {label:linksLabel(),run:()=>setFolderLinks({view:browseView,node:id})},
+        ...(folder ? [copyAction(tr("复制目录路径"), pathTo(id).map(folderName).join(" / "))] : []),
         ...(!id && activeView ? [{
           label: tr("重命名分类标准"),
           run: () => renameScheme(atButton(origin, point)),
@@ -1493,17 +1437,17 @@ export function LiteratureDesk({
       point,
     );
   }
+  const folderTreeIndex = folderIndex(tree?.nodes);
   function treeRows(
     parent: string | null,
     depth = 0,
     prefix: string[] = [],
   ): React.ReactNode {
-    return tree?.nodes
-      .filter((n) => n.parent === parent)
+    return folderTreeIndex.children(parent)
       .map((n) => {
         const name = folderName(n),
           path = [...prefix, name],
-          hasChildren = tree.nodes.some((child) => child.parent === n.id),
+          hasChildren = folderTreeIndex.children(n.id).length > 0,
           isCurrent = n.id === node && view === browseView,
           isOpen =
             (revealedParents.has(n.id) && !foldedHints.current.has(n.id)) ||
@@ -1645,7 +1589,7 @@ export function LiteratureDesk({
     onAsset?: (asset: string) => Promise<void>,
     onSkip?: () => void,
   ) {
-    Res({ ...resolution, onAsset, onSkip });
+    Res({ ...resolution, work, onAsset, onSkip });
     Sub(work);
     AttachmentVersion(resolution.asset?.version || "");
     M("files");
@@ -1753,18 +1697,20 @@ export function LiteratureDesk({
     point?: { clientX: number; clientY: number },
   ) {
     const selection = new Set(strip.selectedIds(t.id));
-    const assets = new Set(tabs.filter(tab => selection.has(tab.id)).map(tab => tab.asset));
+    const assets = new Map(tabs.filter(tab => selection.has(tab.id)).map(tab => [tab.asset, tab]));
     menuAt(
       origin,
       [
         { label: tr("在新窗口打开"), navigation: true, run: () => openInNewPane(t) },
+        ...(panes.length ? [splitActions((axis,before) => readingDock.splitAt(origin,t.id,axis,before))] : []),
         { label: tr("发送到 AI 对话"), run: () => {
-          setPending({ originals: tabs.filter(tab => selection.has(tab.id)).map(tab => ({
+          setPending({ originals: Array.from(assets.values(), tab => ({
             asset_id:tab.asset, work_id:tab.work, version_id:tab.version, name:tab.filename,
           })) });
           showAI(true);
         } },
-        ...shareActions(Array.from(assets, id => ({kind: "asset", id}))),
+        ...shareActions(Array.from(assets.keys(), id => ({kind: "asset", id}))),
+        copyAction(tr("复制文件名"), Array.from(assets.values(), tab => tab.filename).join("\n")),
         ...strip.actions(origin, point, t),
         {
           label: tr("在文件夹中显示"),
@@ -1786,7 +1732,10 @@ export function LiteratureDesk({
               },
             ]
           : []),
-        { label: tr("关闭标签"), run: () => safe({ op: "close", tab: t.id }) },
+        { label: tr("关闭标签"), divider:true, run: () => safe({ op: "close", tab: t.id }) },
+        ...(tabs.some(tab => tab.id !== t.id && !tab.pinned) ? [{
+          label: tr("关闭其他未固定标签"), run: () => safe({op:"close_others",tab:t.id})
+        }] : []),
       ],
       point,
     );
@@ -2027,7 +1976,7 @@ export function LiteratureDesk({
           )}
         </aside>
         {dirVisible && (
-          <Divider
+          <DockDivider
             side="left"
             width={l.leftWidth || 224}
             save={(w) => layout({ leftWidth: w })}
@@ -2199,6 +2148,7 @@ export function LiteratureDesk({
                 <>
                   <ErrorLine text={err || te} />
                   <CatalogTable
+                    manageAttachments={manageAttachments}
                     rows={shown?.items || []}
                     stale={!!shown && !list}
                     select={resource}
@@ -2298,7 +2248,7 @@ export function LiteratureDesk({
               {reader && !chatOnly && <DetailsToggle />}
             </section>
             {aiVisible && (
-              <Divider
+              <DockDivider
                 side="right"
                 width={Math.max(240, l.rightWidth || 352)}
                 save={(w) => layout({ rightWidth: w })}
@@ -2309,7 +2259,7 @@ export function LiteratureDesk({
               id="literature-assistant"
               hidden={!aiVisible}
             >
-              {st && ui.library && (
+              {st && ui.library && !taskView && (
                 <Assistant
                   key={ui.library}
                   read={arrivalRead}
@@ -2359,41 +2309,27 @@ export function LiteratureDesk({
       )}
       {mod === "files" && !res.pdfOnly && (
         <Modal
-          title={res.status === "choose" ? tr("选择阅读版本") : tr("全文入口")}
+          title={res.managing ? tr("管理附件") : res.status === "choose" ? tr("选择阅读版本") : tr("全文入口")}
           close={() => M("")}
         >
-          <ResourceCollection
-            local
-            scope={"file-picker:" + subject}
-            rows={(res.choices || []).map((a) => ({
-              ...a,
-              asset: a.id,
-              kind: "asset",
-              work: subject,
-              title: a.filename,
-            }))}
+          <AttachmentList key={subject} work={subject} title={res.workTitle} files={res.choices || []}
+            version={attachmentVersion} choose={!!res.onAsset}
             open={(r) => {
               if (!r.readable) {
                 acquiredAction.current = res.onAsset || null;
+                AttachmentVersion(r.version);
                 M("acquire");
                 return;
               }
               M("");
-              act(() =>
-                res.onAsset ? res.onAsset(r.id) : read(subject, r.id),
-              );
+              act(() => res.onAsset ? res.onAsset(r.id) : read(subject, r.id));
             }}
-            render={(r) => (
-              <>
-                <FileText size={14} />
-                <span>{r.filename}</span>
-                <small>
-                  {versionLabel(r.label)}
-                  {!r.readable && tr(" · 原件缺失")}
-                </small>
-              </>
-            )}
-          />
+            changed={async () => {
+              change();
+              const next = await endpoint("resolve", "POST", { work: subject });
+              Res((prev: Row) => prev?.work === subject ? { ...prev, ...next } : prev);
+              await layout({});
+            }} />
           <p>
             {res.status === "metadata_only"
               ? tr("此条目已入库，目前只有书目信息。")
@@ -2407,7 +2343,7 @@ export function LiteratureDesk({
               M("acquire");
             }}
           >
-            {tr("获取或附加全文")}
+            {tr("原文与附件")}
           </Button>
           {res.onSkip && <Button onClick={res.onSkip}>{tr("跳过此条")}</Button>}
           <Button onClick={() => hint(subject)}>{tr("查看文章信息")}</Button>
@@ -2417,6 +2353,7 @@ export function LiteratureDesk({
         <Acquire
           work={subject}
           initialVersion={attachmentVersion}
+          changed={async () => { change(); await layout({}); }}
           close={() => {
             acquiredAction.current = null;
             M("");
@@ -2733,7 +2670,7 @@ function downloadText(job: Row) {
       "",
   );
 }
-export function Acquire({ work, initialVersion = "", act, done, close }: any) {
+export function Acquire({ work, initialVersion = "", act, done, close, changed }: any) {
   const [v, V] = useState<string>(initialVersion),
     [rev, R] = useState(0);
   const [w, error] = useLoad(
@@ -2764,7 +2701,7 @@ export function Acquire({ work, initialVersion = "", act, done, close }: any) {
       <ErrorLine text={error} />
       {w && (
         <>
-          <p>{w.title}</p>
+          <p><WorkTitle text={w.title} /></p>
           <Field name={tr("目标版本")}>
             <select value={selected} onChange={(e) => V(e.target.value)}>
               {w.versions.map((x) => (
@@ -2774,23 +2711,9 @@ export function Acquire({ work, initialVersion = "", act, done, close }: any) {
               ))}
             </select>
           </Field>
-          {files.length > 0 && (
-            <ul className="original-file-list">
-              {files.map((file) => (
-                <li key={file.id}>
-                  <FileText size={16} aria-hidden="true" />
-                  <span>{file.filename}</span>
-                  {file.readable ? (
-                    <Button onClick={() => done(file.id)}>
-                      {tr("打开原文")}
-                    </Button>
-                  ) : (
-                    <small>{tr("原件缺失")}</small>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+          {current && <AttachmentList key={selected} work={work} version={selected} files={files} choose
+            open={file => { if (file.readable) done(file.id); }} added={done}
+            changed={async () => { R(n => n + 1); await changed?.(); }} />}
           {!readable.length && (
             <Button
               primary
@@ -2811,29 +2734,6 @@ export function Acquire({ work, initialVersion = "", act, done, close }: any) {
             </Button>
           )}
           {job && <p role="status">{downloadText(job)}</p>}
-          <Field name={tr("附加本地文件")}>
-            <input
-              type="file"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f)
-                  act(async () => {
-                    const { asBase64 } = await import("./shared");
-                    const res = await api("imports", "POST", {
-                      work_id: work,
-                      name: f.name,
-                      base64: await asBase64(f),
-                      record: {
-                        title: w.title,
-                        version: w.versions.find((x) => x.id === selected)
-                          ?.label,
-                      },
-                    });
-                    done(res.items[0]?.asset?.id);
-                  });
-              }}
-            />
-          </Field>
           {(w.data.open_url || w.data.url || w.data.ids?.doi) && (
             <a
               href={

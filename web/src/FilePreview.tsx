@@ -210,7 +210,7 @@ function Preview({ name, target, download, query, bar }: Props & { query: string
     );
   return (
     <section className="atlas-file-preview" aria-label={name}>
-      <div className="afp-bar">
+      <div className="afp-bar" data-pane-drag>
         <FileTitle title={bar?.title} />
         {pages.length > 1 || (sheet && selected) ? (
           <>

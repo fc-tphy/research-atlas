@@ -1,4 +1,5 @@
 import { ApprovalScope } from "./ApprovalScope";
+import { TokenHelp } from "./TokenHelp";
 import React, { useState } from "react";
 import {
   ExternalLink,
@@ -11,6 +12,17 @@ import { currentLanguage, t } from "./locale";
 import { api } from "./shared";
 import "./avatarAlerts.css";
 
+function browserTarget(address: string, read: boolean) {
+  try {
+    const url = new URL(address);
+    if (url.protocol !== "https:" || url.username || url.password) return "";
+    // Match openVerification. A control request is not a link to replay.
+    return read ? url.href : url.origin + "/";
+  } catch {
+    return "";
+  }
+}
+
 export function WebsiteRequest({ id, request, done, fail }: any) {
   const [choice, setChoice] = useState<"excerpt" | "bearer" | null>(null);
   const [scope, setScope] = useState("once");
@@ -22,11 +34,17 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
   const manual = !!request.verification && request.desktop;
   const inWindow = opened || !!request.opened;
   const read = !request.browser_action || ["open", "read"].includes(request.method);
+  const target = manual ? browserTarget(request.url, read) : "";
   const secure = request.bearer === true && request.url.startsWith("https://");
   function choose(mode: typeof choice) {
-    setValue("");
+    if (mode === "bearer" || choice === "bearer") setValue("");
     setNotice("");
     setChoice(choice === mode ? null : mode);
+  }
+  function openBrowser() {
+    if (!target || busy) return;
+    window.open(target, "_blank", "noopener,noreferrer");
+    if (read && choice !== "excerpt") choose("excerpt");
   }
   async function send(action: string) {
     if (busy) return;
@@ -101,46 +119,27 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
       </details>
       {manual ? (
         <>
-          <small>
-            {t(
-              "在验证窗口操作，回到原网站后，在这里点「已完成，继续」。不要在对话中输入密码或验证码。",
-            )}
-          </small>
-          <small>
-            {t(
-              !read
-                ? "只验证登录状态，不会重复点击或填写表单。"
-                : request.browser_action
-                  ? "继续后会将目标网页的可见内容提供给模型。"
-                  : "此窗口仅用于本次验证，继续后会将目标网页的可见内容提供给模型。",
-            )}
-          </small>
-          {notice && <small role="alert">{notice}</small>}
-          {!choice && (
+          {target && (
             <div>
               <button
                 disabled={busy}
                 className="rs-request-allow"
-                onClick={() => send(inWindow ? "continue" : "open")}
+                onClick={openBrowser}
+                title={target}
               >
-                {inWindow ? (
-                  <ArrowRight size={14} />
-                ) : (
-                  <ExternalLink size={14} />
-                )}
-                {t(
-                  busy
-                    ? "正在验证…"
-                    : inWindow
-                      ? "已完成，继续"
-                      : "打开验证窗口",
-                )}
-              </button>
-              <button disabled={busy} onClick={() => send("skip")}>
-                {t("跳过此页")}
+                <ExternalLink size={14} />
+                {t("在默认浏览器中打开")}
               </button>
             </div>
           )}
+          {target && (
+            <small>
+              {t(read
+                ? "登录后，将可分享的正文粘贴到这里。Atlas 无法读取默认浏览器的登录状态。"
+                : "仅打开网站首页。手动操作后可跳过此页。默认浏览器的登录不会同步到 Atlas。")}
+            </small>
+          )}
+          {notice && <small role="alert">{notice}</small>}
         </>
       ) : (
         <small>
@@ -154,12 +153,6 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
         </small>
       )}
       <div>
-        {manual && inWindow && !choice && (
-          <button disabled={busy} onClick={() => send("open")}>
-            <ExternalLink size={13} />
-            {t("返回验证窗口")}
-          </button>
-        )}
         {read && (
           <button
             disabled={busy}
@@ -167,12 +160,12 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
             onClick={() => choose("excerpt")}
           >
             <FileText size={13} />
-            {t("提供摘录")}
+            {t(choice === "excerpt" ? "收起摘录" : "提供摘录")}
           </button>
         )}
-        {manual && !request.browser_action && !choice && !inWindow && (
+        {manual && !request.browser_action && !choice && (
           <button disabled={busy} onClick={() => send("retry")}>
-            {t("重试访问")}
+            {t("重试公开访问")}
           </button>
         )}
         {secure && (
@@ -186,6 +179,36 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
           </button>
         )}
       </div>
+      {manual && !choice && (
+        <>
+          {inWindow && (
+            <small>
+              {t(!read
+                ? "只验证登录状态，不会重复点击或填写表单。"
+                : request.browser_action
+                  ? "继续后会将目标网页的可见内容提供给模型。"
+                  : "此窗口仅用于本次验证，继续后会将目标网页的可见内容提供给模型。")}
+            </small>
+          )}
+          <div>
+            <button disabled={busy} onClick={() => send("open")}>
+              {t(inWindow ? "返回验证窗口" : "在 Atlas 内验证")}
+            </button>
+            {inWindow && (
+              <button disabled={busy} onClick={() => send("continue")}>
+                <ArrowRight size={14} />
+                {t(busy ? "正在验证…" : "在 Atlas 继续")}
+              </button>
+            )}
+            <button disabled={busy} onClick={() => send("skip")}>
+              {t("跳过此页")}
+            </button>
+          </div>
+        </>
+      )}
+      {choice === "excerpt" && (
+        <small>{t("请勿粘贴密码、验证码、令牌或 Cookie。")}</small>
+      )}
       {choice === "excerpt" && (
         <textarea
           maxLength={12000}
@@ -203,6 +226,7 @@ export function WebsiteRequest({ id, request, done, fail }: any) {
               ? "仅向上面的网址发送此网站签发的 Bearer 令牌，不跟随重定向。模型会收到网页内容。退出 Atlas 后需重新输入。请勿填写密码、验证码或 Cookie。"
               : "Use a Bearer token issued for this exact URL. No redirects. The model receives page content. Tokens expire when Atlas quits. Never enter passwords, verification codes or cookies."}
           </small>
+          <TokenHelp auth="bearer" accounts />
           <ApprovalScope value={scope} onChange={setScope} disabled={busy} />
           <input
             autoComplete="off"

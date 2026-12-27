@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import { useFloatingWindow } from "./FloatingWindow";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -288,7 +289,7 @@ export function ReadingGroups({
     setSize(next);
   }
   function resize(e: React.PointerEvent<HTMLButtonElement>) {
-    if (e.button !== 0) return;
+    if (!canStartDrag(e)) return;
     e.preventDefault();
     const handle = e.currentTarget;
     const dialog = handle.closest<HTMLElement>("[role=dialog]")!;

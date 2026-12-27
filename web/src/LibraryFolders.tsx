@@ -1,3 +1,4 @@
+import { folderIndex } from "./folderIndex";
 import { useFloatingWindow } from "./FloatingWindow";
 import { treeLevel } from "./treeLevel";
 import React, { useEffect, useRef, useState } from "react";
@@ -66,23 +67,16 @@ export function LibraryFolders({
     projects: Row[] = data?.projects || [],
     views: Row[] = data?.views || [];
   const projectItem = projects.find((p) => p.id === project);
-  const linked = nodes.filter((n) => projectItem?.nodes.includes(n.id));
+  const folderTreeIndex = folderIndex(nodes);
+  const linkedIds = new Set(projectItem?.nodes);
+  const linked = nodes.filter((n) => linkedIds.has(n.id));
   const selected = nodes.find((n) => n.id === node && n.view === scheme);
   const inverse = selected
     ? projects.filter((p) => p.nodes.includes(node))
     : [];
   const newScheme = scheme === "__new__";
   function breadcrumb(n: Row) {
-    const parts: string[] = [],
-      seen = new Set();
-    for (
-      let r = n;
-      r && !seen.has(r.id);
-      r = nodes.find((a) => a.id === r.parent)
-    ) {
-      parts.unshift(label(r));
-      seen.add(r.id);
-    }
+    const parts = folderTreeIndex.path(n.id).map(label);
     return [viewName(views.find((v) => v.id === n.view)), ...parts].join(" / ");
   }
   useEffect(() => {
@@ -144,10 +138,10 @@ export function LibraryFolders({
     navigate(item);
   }
   function tree(parent: string, level = 0) {
-    return nodes
-      .filter((n) => n.view === scheme && (n.parent || "") === parent)
+    return folderTreeIndex.children(parent)
+      .filter((n) => n.view === scheme)
       .map((n) => {
-        const children = nodes.some((ch) => ch.parent === n.id),
+        const children = folderTreeIndex.children(n.id).length > 0,
           expanded = !closed.includes(n.id);
         const Icon = expanded && children ? FolderOpen : Folder;
         return (
@@ -183,7 +177,7 @@ export function LibraryFolders({
               >
                 <Icon size={14} />
                 <span translate="no">{label(n)}</span>
-                {projectItem?.nodes.includes(n.id) && <Check size={13} />}
+                {linkedIds.has(n.id) && <Check size={13} />}
               </button>
             </div>
             {children && expanded && tree(n.id, level + 1)}

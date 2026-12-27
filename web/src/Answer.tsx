@@ -4,7 +4,8 @@ import { sourceLocation } from "./noteCitation";
 import React, { useEffect, useRef, useMemo, useState } from "react";
 import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
-import katex from "katex";
+import { markdownMath, plainMath } from "./markdownMath";
+import { markdownLines } from "./markdownViewport";
 import "katex/dist/katex.min.css";
 import { currentLanguage, t } from "./locale";
 import { Row } from "./shared";
@@ -30,42 +31,28 @@ md.renderer.rules.table_open = (tokens, i, options, env, self) =>
   '<div class="cx-table">' + self.renderToken(tokens, i, options);
 md.renderer.rules.table_close = (tokens, i, options, env, self) =>
   self.renderToken(tokens, i, options) + "</div>\n";
-md.inline.ruler.before("escape", "atlas_math", (state, silent) => {
-  const rest = state.src.slice(state.pos);
-  const found =
-    /^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$(?!\s)([^$\n]+?)\$)/.exec(
-      rest,
-    );
-  if (!found) return false;
-  if (!silent) {
-    const token = state.push("atlas_math", "", 0);
-    token.content = found[1] ?? found[2] ?? found[3] ?? found[4];
-    token.meta = { display: !!(found[1] || found[2]) };
-  }
-  state.pos += found[0].length;
-  return true;
-});
-md.renderer.rules.atlas_math = (tokens, i) =>
-  katex.renderToString(tokens[i].content, {
-    displayMode: !!tokens[i].meta.display,
-    throwOnError: false,
-    trust: false,
-    maxSize: 10,
-    maxExpand: 1000,
-  });
-md.renderer.rules.fence = (tokens, i) => {
+md.renderer.rules.fence = (tokens, i, _options, _env, self) => {
   const token = tokens[i],
     lang = token.info.trim().split(/\s/)[0];
   return (
-    '<div class="cx-code"><header><span>' +
+    '<div class="cx-code"' + self.renderAttrs(token) + '><header><span>' +
     escape(lang || t("代码")) +
     `</span><button type="button" data-copy-code="true" aria-label="${t("复制代码")}">${t("复制")}</button></header><pre><code>` +
     escape(token.content) +
     "</code></pre></div>"
   );
 };
+md.use(markdownMath).use(markdownLines);
+
+export const PlainMath = React.memo(function PlainMath({
+  text, inline,
+}: { text: string; inline?: boolean }) {
+  const html = DOMPurify.sanitize(plainMath(text, escape, inline));
+  return <span className={inline ? "work-title-math" : undefined} dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
 // Give the browser a real destination before the user interacts with the link.
-// No click handlers or async popups are needed for links in assistant messages.
+// Keep a real href for modifier clicks and downloads. LinkNavigation handles ordinary clicks.
 md.renderer.rules.link_open = (tokens, i, options, env, self) => {
   const token = tokens[i];
   const href = String(token.attrGet("href") || "");
@@ -207,6 +194,8 @@ md.renderer.rules.code_inline = (tokens, i, options, env, self) => {
     : "<code>" + escape(id) + "</code>";
 };
 md.renderer.rules.text = (tokens, i, options, env, self) => {
+  if (env?.highlights && tokens[i].content.includes("=="))
+    return escape(tokens[i].content).replace(/==([^=\n]+?)==/g, "<mark>$1</mark>");
   if (!env?.sources)
     return originalText
       ? originalText(tokens, i, options, env, self)
@@ -227,13 +216,19 @@ export default function Answer({
   run,
   open,
   inline = false,
+  streaming = false,
   readingNote = false,
+  sourceLine,
+  highlights = false,
   imageSource,
   chatFileUrl,
 }: {
   run: Row;
   inline?: boolean;
+  streaming?: boolean;
   readingNote?: boolean;
+  sourceLine?: number;
+  highlights?: boolean;
   imageSource?: (src: string) => string | undefined;
   chatFileUrl?: string;
   open: (source: Row, focus?: Row) => void;
@@ -269,10 +264,13 @@ export default function Answer({
                 : t("原文"),
           });
     const markup = inline
-      ? md.renderInline(run.answer || "", { sources, chatFileUrl })
+      ? md.renderInline(run.answer || "", { sources, chatFileUrl, streaming })
       : md.render(run.answer || "", {
           sources,
+          streaming,
           readingNote,
+          sourceLine,
+          highlights,
           imageSource,
           chatFileUrl,
         });
@@ -298,7 +296,10 @@ export default function Answer({
     run.snapshot,
     language,
     inline,
+    streaming,
     readingNote,
+    sourceLine,
+    highlights,
     imageSource,
     chatFileUrl,
   ]);

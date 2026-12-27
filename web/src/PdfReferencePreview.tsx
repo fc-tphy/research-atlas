@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -267,8 +268,7 @@ export function useReferencePreview(
           title={t("移动出处预览")}
           onPointerDown={(event) => {
             if (
-              event.button !== 0 ||
-              !event.isPrimary ||
+              !canStartDrag(event) ||
               (event.target as Element).closest("button")
             )
               return;

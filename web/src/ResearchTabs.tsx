@@ -9,6 +9,7 @@ import {
   closeTab,
   dockTab,
   editGroups,
+  focusOrOpenFile,
   openFile,
   paperPrefix,
   folderPrefix,
@@ -16,18 +17,21 @@ import {
   type EditorTab,
   type Layout,
 } from "./researchLayout";
-import { useTabDrag } from "./useTabDrag";
+import { useTabDrag, workspaceSelector } from "./useTabDrag";
+import { captureSplits } from "./paneSplits";
+import { copyAction, splitActions } from "./MenuOptions";
 import { warmPdfDecoder } from "./useTabRead";
 
 type Props = {
   layout: Layout;
   prepare?: (path: string) => void;
+  chooseTab?: typeof selectTab;
   update: React.Dispatch<React.SetStateAction<Layout>>;
   nameOf: (path: string) => string;
   iconOf?: (path: string) => typeof File | undefined;
   reveal: (path: string) => void;
   shareTarget: (path: string) => ShareTarget | undefined;
-  chatFile?: (path: string) => void;
+  chatFiles?: (paths: string[]) => void;
   revealLabel?: string;
   canReveal?: (path: string) => boolean;
   showSidebar?: () => void;
@@ -38,13 +42,14 @@ type Props = {
 export function ResearchTabs({
   layout,
   prepare,
+  chooseTab = selectTab,
   update,
   nameOf,
   iconOf,
   reveal,
   revealLabel,
   shareTarget,
-  chatFile,
+  chatFiles,
   showSidebar,
   canReveal = (path) => !path.startsWith(":"),
   actions,
@@ -70,6 +75,7 @@ export function ResearchTabs({
     },
   });
   const grab = useTabDrag({
+    stripRef: strip.stripRef,
     tabs: layout.tabs,
     panes: layout.panes,
     active: layout.panes[layout.active].id,
@@ -86,9 +92,11 @@ export function ResearchTabs({
   ) {
     const rect = button.getBoundingClientRect();
     const selection = new Set(strip.selectedIds(tab.id));
-    const sources = layout.tabs
+    const paths = Array.from(new Set(layout.tabs
       .filter((entry) => selection.has(entry.id))
-      .map((entry) => shareTarget(entry.path));
+      .map((entry) => entry.path)));
+    const sources = paths.map(shareTarget);
+    const relative = sources.map(s => s && "path" in s ? s.path : s?.kind === "build" ? s.display : undefined);
     ui.setMenu({
       origin: button,
       x: point?.clientX ?? rect.left,
@@ -99,16 +107,24 @@ export function ResearchTabs({
           navigation: true,
           run: () => update((old) => openFile(old, tab.path, true)),
         },
-        ...(chatFile || sources.every(s => s && ("path" in s || s.kind === "work" || (s.kind === "build" && s.display))) ? [{
+        splitActions((axis, before) => {
+          const root = button.closest<HTMLElement>(workspaceSelector);
+          const tree = layout.splitTree ?? (root && captureSplits(root,layout.panes.map(p => p.id)));
+          update(old => openFile(!old.splitTree && tree && old.panes === layout.panes
+            ? {...old,splitTree:tree} : old, tab.path, axis, before));
+        }),
+        ...(chatFiles || sources.every(s => s && ("path" in s || s.kind === "work" || (s.kind === "build" && s.display))) ? [{
           label: t("发送到 AI 对话"),
           run: () => {
-            if (chatFile) return chatFile(tab.path);
+            if (chatFiles) return chatFiles(paths);
             const works = sources.filter(s => s.kind === "work").map(s => s.id);
             const files = sources.flatMap(s => "path" in s ? [s.path] : s.kind === "build" && s.display ? [s.display] : []);
             ui.sendToChat({libraryWorks:works, projectPaths:files});
           },
         }] : []),
         ...shareActions(sources),
+        copyAction(t("复制名称"), paths.map(nameOf).join("\n")),
+        ...(relative.every(Boolean) ? [copyAction(t("复制相对路径"), relative.join("\n"))] : []),
         ...strip.actions(button, point, tab),
         ...(canReveal(tab.path)
           ? [
@@ -118,8 +134,15 @@ export function ResearchTabs({
               },
             ]
           : []),
+        ...(layout.panes.length > 1 ? [{
+          label:t("仅保留此窗口"), divider:true,
+          run:() => update(old => {
+            const shown = focusOrOpenFile(old,tab.path);
+            return {...shown,panes:[shown.panes[shown.active]],active:0,splitTree:undefined};
+          }),
+        }] : []),
         {
-          label: t("关闭文件"),
+          label: t("关闭文件"), divider:layout.panes.length === 1,
           run: () => update((old) => closeTab(old, tab.id)),
         },
       ],
@@ -136,7 +159,7 @@ export function ResearchTabs({
       const activate = () => {
         if (prepare && tab.id !== active && /\.pdf$/i.test(tab.path)) indicate(tab.id);
         prepare?.(tab.path);
-        update((old) => selectTab(old, tab.id));
+        update((old) => chooseTab(old, tab.id));
         if (layout.sidebar && canReveal(tab.path)) reveal(tab.path);
       };
       if (prepare) React.startTransition(activate);

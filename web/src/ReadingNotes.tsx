@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { ArrowUpRight, Eye, FilePenLine, Highlighter, Trash2 } from "lucide-react";
 import { createPortal } from "react-dom";
 import Answer from "./Answer";
+import { MarkdownViewport } from "./markdownViewport";
 import "./reading-notes.css";
 import { pens, type PdfMark } from "./PdfMarkup";
 import { api, Busy, ErrorLine, type Row, useLoad } from "./shared";
@@ -201,6 +202,17 @@ export function PaperNotes({ w, open }: PageProps) {
   const textarea = useRef<HTMLTextAreaElement>(null), cursor = useRef<[number,number] | null>(null);
   const pending = useRef<number | null>(null);
   const previewPane = useRef<HTMLDivElement>(null), pendingSource = useRef("");
+  const viewport = React.useMemo(() => new MarkdownViewport(), [key]);
+  function togglePreview() {
+    const field = textarea.current;
+    if (field) cursor.current = [field.selectionStart, field.selectionEnd];
+    viewport.capture(preview ? previewPane.current : field);
+    setPreview(!preview);
+  }
+  useLayoutEffect(() => {
+    if (viewport.restore(preview ? previewPane.current : textarea.current) && !preview && cursor.current)
+      textarea.current?.setSelectionRange(...cursor.current);
+  }, [viewport, preview]);
   const body = draft?.body ?? file?.body ?? "";
   useEffect(() => {
     notebooks.delete(key);
@@ -274,13 +286,13 @@ export function PaperNotes({ w, open }: PageProps) {
   const surface = useFileSurface(".md");
   return <div className="paper-note-editor" {...surface}>
     {actions && createPortal(<button type="button" aria-pressed={preview} aria-label={t(preview ? "编辑笔记" : "预览笔记")}
-      title={t(preview ? "编辑笔记" : "预览笔记")} onClick={() => setPreview(v => !v)}>
+      title={t(preview ? "编辑笔记" : "预览笔记")} onClick={togglePreview}>
       {preview ? <FilePenLine size={14}/> : <Eye size={14}/>}</button>, actions)}
     {error && <div role="alert">{error} <button onClick={() => file ? book.save() : book.load()}>{t("重试")}</button></div>}
     {conflict && <div className="paper-note-conflict" role="status">{t("原笔记已更新，草稿已保留。")}
       <button onClick={() => book.combine()}>{t("将两份修改合入笔记")}</button></div>}
     {!file ? (!error && <Busy/>) : preview ?
-      <div className="paper-note-preview" ref={previewPane}><Answer run={{answer:body}} readingNote open={open}/></div> :
+      <div className="paper-note-preview" ref={previewPane}><Answer run={{answer:body}} readingNote sourceLine={0} open={open}/></div> :
       <textarea ref={textarea} value={body} aria-label={t("笔记正文")} placeholder={t("记笔记…")} spellCheck={false}
         onSelect={e => { cursor.current = [e.currentTarget.selectionStart,e.currentTarget.selectionEnd]; }}
         onChange={e => book.edit(e.target.value)} onKeyDown={e => {

@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import React, {
   useEffect,
   useLayoutEffect,
@@ -138,7 +139,7 @@ function Figure({ scene: s }: { scene: Scene }) {
         style={{ height }}
         title={help}
         onPointerDown={(e) => {
-          if (e.button !== 0 || !e.isPrimary) return;
+          if (!canStartDrag(e)) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           drag.current = { x: e.clientX, y: e.clientY, view, id: e.pointerId };
         }}

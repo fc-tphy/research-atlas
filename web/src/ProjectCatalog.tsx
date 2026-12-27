@@ -1,3 +1,6 @@
+import { folderIndex } from "./folderIndex";
+import { copyAction, copyReferenceActions } from "./MenuOptions";
+import { WorkTitle } from "./ChatText";
 import { shareActions } from "./FileShare";
 import { treeLevel } from "./treeLevel";
 import React, { useEffect, useRef, useState } from "react";
@@ -12,7 +15,9 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { api, type Row } from "./shared";
+import { api, Modal, type Row } from "./shared";
+import { AttachmentList } from "./AttachmentList";
+import { projectPaperKey } from "./readerPosition";
 import { t } from "./locale";
 import { tr } from "./writingUtils";
 import { useDesk, useResourceList, useTreePaths } from "./workspaceUI";
@@ -53,7 +58,8 @@ export function useProjectCatalog(
   const attached = data?.owner === owner ? data : undefined;
   const nodes = attached?.nodes || [];
   const name = folderName;
-  const find = (id: string) => nodes.find((n) => n.id === id);
+  const index = folderIndex(nodes);
+  const find = (id: string) => index.byId.get(id);
   useEffect(() => {
     if (!owner) return;
     let alive = true;
@@ -120,6 +126,7 @@ export function useProjectCatalog(
     owner,
     attached,
     nodes,
+    index,
     find,
     name,
     changed,
@@ -160,7 +167,7 @@ export function ProjectFolders({
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const { nodes, attached, inspect } = c;
+  const { nodes, attached, inspect, index } = c;
   const views = attached?.views || [];
   useEffect(() => {
     let alive = true;
@@ -225,10 +232,10 @@ export function ProjectFolders({
     return () => window.clearTimeout(timer);
   }, [hoverId, fold]);
   function rows(view: string, parent: string | null, depth: number) {
-    return nodes
-      .filter((n) => n.view === view && n.parent === parent)
+    return index.children(parent)
+      .filter((n) => n.view === view)
       .map((n) => {
-        const branch = nodes.some((p) => p.parent === n.id),
+        const branch = index.children(n.id).length > 0,
           expanded = !fold.has(n.id);
         const root = attached.roots.includes(n.id);
         function drop(e: React.DragEvent) {
@@ -305,6 +312,7 @@ export function ProjectFolders({
                       ? [{ label: t("在新窗口打开"), navigation: true, run: () => side(n) }]
                       : []),
                     action(t("从馆藏添加"), "add"),
+                    copyAction(t("复制目录路径"), index.path(n.id).map(c.name).join(" / ")),
                     action(t("新建下级目录"), "create"),
                     action(t("重命名当前目录"), "rename"),
                     ...(parent ? [action(t("移动目录"), "reparent")] : []),
@@ -558,7 +566,7 @@ function CatalogForm({ catalog: c }: { catalog: Catalog }) {
                     )
                   }
                 />
-                <span>{r.title}</span>
+                <span><WorkTitle text={r.title} /></span>
               </label>
             ))}
           </div>
@@ -630,6 +638,7 @@ function CatalogForm({ catalog: c }: { catalog: Catalog }) {
 }
 
 type TableProps = {
+  readerSlot?: string;
   catalog: Catalog;
   id: string;
   open: Open;
@@ -664,6 +673,7 @@ export function ProjectTable(props: TableProps) {
 }
 function FolderTable({
   catalog: c,
+  readerSlot,
   n,
   open,
   side,
@@ -680,6 +690,13 @@ function FolderTable({
     [offset, page] = useState(0);
   const [list, show] = useState<Row>(),
     [error, fail] = useState("");
+  const [manager, setManager] = useState<Row>();
+  function manageAttachments(w: Row) {
+    return c.act(async () => {
+      const resolved = await endpoint("resolve", { work: w.id, node: n.id });
+      setManager({ ...resolved, title: w.title });
+    });
+  }
   const anchor = useRef<ReturnType<typeof atButton>>(null);
   const table = useRef<HTMLDivElement>(null);
   const source = { view: n.view, node: n.id, recursive: true };
@@ -777,12 +794,11 @@ function FolderTable({
         save = t("将 PDF 另存为…");
       return [
         { label: t("在新窗口打开"), navigation: true, run: () => side(w) },
-        ...(cite
-          ? [{ label: tr("Insert citation", "插入引用"), run: () => cite(w) }]
-          : []),
-        ...(works.length > 1 || w.assets?.some((a) => a.readable)
-          ? shareActions(works.map((id) => ({ kind: "work", id, node: n.id })))
-          : []),
+        {
+          label: t("在总馆藏中打开"),
+          run: () => navigate({ kind: "library-entry", id: w.id }),
+        },
+        { label: t("管理附件"), divider: true, run: () => manageAttachments(w) },
         {
           label: t("在文件夹中显示"),
           run: () => c.act(() => original(w.id, false, reveal)),
@@ -795,23 +811,26 @@ function FolderTable({
               },
             ]
           : []),
+        ...(works.length > 1 || w.assets?.some((a) => a.readable)
+          ? shareActions(works.map((id) => ({ kind: "work", id, node: n.id })))
+          : []),
+        ...(cite
+          ? [{ label: tr("Insert citation", "插入引用"), run: () => cite(w) }]
+          : []),
         {
-          label: t("在总馆藏中打开"),
-          run: () => navigate({ kind: "library-entry", id: w.id }),
-        },
-        {
-          label: t("发送到 AI 对话"),
+          label: t("发送到 AI 对话"), divider: true,
           run: () => ask({ libraryWorks: works, sourceNode: n.id }),
         },
+        ...copyReferenceActions(selected),
         {
           label: "BibTeX",
           preview: (anchor, close) => (
             <CitationPopover ids={works} anchor={anchor} close={close} />
           ),
         },
-        entry("copy", t("复制到…")),
+        { ...entry("copy", t("复制到…")), divider: true },
         entry("move", t("移动到…")),
-        entry("remove", t("从此目录移除")),
+        { ...entry("remove", t("从此目录移除")), divider: true },
       ];
     },
   });
@@ -884,6 +903,7 @@ function FolderTable({
       </header>
       {error && <p role="alert">{error}</p>}
       <CatalogTable
+        manageAttachments={manageAttachments}
         rows={data?.items || []}
         select={select}
         columnSettings={columns}
@@ -901,6 +921,27 @@ function FolderTable({
         }}
         empty={data && <p>{tr("No papers in this view", "此范围没有文献")}</p>}
       />
+      {manager && <Modal title={t("管理附件")} close={() => setManager(undefined)}>
+        <AttachmentList key={manager.work} work={manager.work} title={manager.title}
+          files={manager.choices} version={manager.asset?.version || ""}
+          changed={async () => {
+            c.changed();
+            const next = await endpoint("resolve", { work: manager.work, node: n.id });
+            setManager(prev => prev?.work === manager.work ? { ...prev, ...next } : prev);
+          }}
+          open={asset => {
+            if (!asset.readable) {
+              fail(t("原件缺失"));
+              return;
+            }
+            if (readerSlot) {
+              const key = projectPaperKey(library, c.owner, readerSlot, manager.work);
+              localStorage.setItem(key + ":asset", asset.id);
+            }
+            setManager(undefined);
+            open({ id: manager.work, title: manager.title, asset });
+          }} />
+      </Modal>}
       <footer>
         <span>
           {data?.matched || 0}{" "}

@@ -1,19 +1,16 @@
-import { useFileSurface } from "./appearance";
+import { listenForFile } from "./linkTargets";
+import { menuItems, moveInMenu, placeMenu } from "./menuInteraction";
 import { useDesk } from "./workspaceUI";
 import { shareActions, type ShareTarget } from "./FileShare";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ThemeBackdrop } from "./appearance";
 import { useNameEditor, type RenameTitle } from "./NameEditor";
-import { Nearby, atButton } from "./Nearby";
 import { createPortal } from "react-dom";
 import {
   Compass,
-  Columns2,
-  Rows2,
   Image as ImageIcon,
   ChevronDown,
   ChevronRight,
-  BookOpenText,
   StickyNote,
   Plus,
   FileText,
@@ -29,7 +26,6 @@ import {
   PenLine,
   History,
   PanelRightClose,
-  NotebookPen,
   FilePlus2,
   ShieldCheck,
   Paperclip,
@@ -40,7 +36,10 @@ import { api, Row, Busy } from "./shared";
 import { get, store, Icon, tr, short } from "./ExplorationCommon";
 import { citationMarkdown } from "./explorationCitation";
 import { NotePad, NoteSession } from "./ExplorationNote";
-import { ResizablePanes } from "./ResizablePanes";
+import { NotePicker } from "./ExplorationSources";
+import { parentSplit } from "./paneSplits";
+import { chooseReadingTab, livePairs, openItemTab, panePath, reconcileReading,
+  showNote, showOriginal, turnPair, type ReadingLayout } from "./explorationLayout";
 import { WorkspacePanes, PaneClose, type PaneProps } from "./WorkspacePanes";
 import { useTabRead } from "./useTabRead";
 import { ResearchTabs } from "./ResearchTabs";
@@ -199,7 +198,6 @@ function Workspace({
     [selected, S] = useState(""),
     [fileEdit, editFile] = useState<Row | null>(null),
     [choosing, choose] = useState(false),
-    [anchor, J] = useState<any>(null),
     [clip, Q] = useState<Row>({}),
     [error, E] = useState(""),
     [all, A] = useState(false),
@@ -245,7 +243,7 @@ function Workspace({
   const pathOf = (item: Row) => (item.refs ? item.id : paperPrefix + item.id);
   const idOf = (path: string) =>
     path.startsWith(paperPrefix) ? path.slice(paperPrefix.length) : path;
-  const [workspace, setWorkspace] = useState(() => {
+  const [workspace, commitWorkspace] = useState<ReadingLayout>(() => {
     let next = readLayout(key);
     if (!localStorage.getItem(key)) {
       for (const id of [...(prefs.tabs || []), prefs.current]) {
@@ -253,14 +251,19 @@ function Workspace({
         if (item) next = openFile(next, pathOf(item));
       }
     }
-    return next;
+    // Migrate the old companion drawer once, keeping the tab, group and draft.
+    const reader = next.panes[next.active].id;
+    const source = panePath(next, reader);
+    if (prefs.side === "companion" && source?.startsWith(paperPrefix) && by(prefs.pad)?.refs)
+      return showNote(next, reader, idOf(source), prefs.pad, !!prefs.stackedNotes);
+    return { ...next, pairs: livePairs({ ...next, pairs: get(key, {}).pairs }) };
   });
+  const setWorkspace = React.useCallback((action: React.SetStateAction<ReadingLayout>) =>
+    commitWorkspace(old => reconcileReading(old, typeof action === "function" ? action(old) : action)), []);
+  const anchor = workspace.destination;
   const handoff = useTabRead(workspace, key, path =>
     by(path)?.refs ? base + "/notes/" + path : "");
   const [sessions, publish] = useState<Record<string, any>>({});
-  const [noteAnchor, anchorNote] = useState<ReturnType<typeof atButton> | null>(
-    null,
-  );
   const catalog = useProjectCatalog(
     pid,
     String(rev),
@@ -276,6 +279,8 @@ function Workspace({
     : "";
   const layout: Row = {
     ...prefs,
+    side: prefs.side === "sources" ? "sources" : "",
+    pad: undefined,
     current: idOf(path),
     tabs: workspace.tabs.map((t) => idOf(t.path)),
   };
@@ -286,36 +291,28 @@ function Workspace({
     if (!pads.current.has(pane)) pads.current.set(pane, { current: null });
     return pads.current.get(pane);
   }
-  const related = src
-    ? view.notes.filter((n) =>
-        n.refs.some(
-          (r) => r.id === src.id || (src.work && by(r.id)?.work === src.work),
-        ),
-      )
-    : [];
-  const companion = src && related.find((n) => n.id === layout.pad);
-  const companionSurface = useFileSurface(companion?.name || "");
-  const visibleNote =
-    companion && workspace.panes.find((p) => pathFor(p) === companion.id);
-  const side =
-    layout.side === "companion" && (!src || visibleNote)
-      ? ""
-      : layout.side;
-  // The companion editor owns this note while reading. Keep its tab position
-  // and group in the saved layout, but expose just one editor in the strip.
-  const companionId = side === "companion" ? companion?.id : undefined;
-  const stripTabs = companionId
-    ? workspace.tabs.filter((tab) => tab.path !== companionId)
-    : workspace.tabs;
-  useEffect(() => {
-    if (layout.current) S(companionId || layout.current);
-  }, [companionId, layout.current]);
-  const active =
-    note || (visibleNote || side === "companion" ? companion : null);
-  const pad = padFor(note ? slot : visibleNote?.id || "companion");
+  const pairs = livePairs(workspace);
+  const pair = pairs.find(p => p.reader === slot || p.editor === slot);
+  const contextSource = src || (pair && by(pair.source));
+  const side = layout.side;
+  useEffect(() => { if (layout.current) S(layout.current); }, [layout.current]);
+  const active = note || (pair && by(pair.note));
+  const pad = padFor(note ? slot : pair?.editor || slot);
   const activePad = useRef(pad);
   activePad.current = pad;
-  useEffect(() => anchorNote(null), [side, src?.id]);
+  const cited = React.useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const n of view.notes) {
+      const session = sessions[n.id];
+      const ids = session?.row ? session.citations.map(c => c.id) : n.citation_ids || [];
+      map.set(n.id, new Set([...n.refs.map(r => r.id), ...ids]));
+    }
+    return map;
+  }, [sessions, view.notes]);
+  function linkedNotes(source: Row) {
+    return view.notes.filter(n => cited.get(n.id)?.has(source.id) ||
+      (source.work && n.refs.some(r => by(r.id)?.work === source.work)));
+  }
   const left = ui.focusPanels ? !!ui.focusPanels.directory :
     layout.left &&
     (!narrow || layout.drawer) &&
@@ -326,12 +323,11 @@ function Workspace({
       .filter((n) => n?.refs)
       .map((n) => n.id),
   );
-  if (companion && side === "companion") noteIds.add(companion.id);
   useEffect(() => {
     // An active note waits for its exclusive draft slot before reading.
     // Keep its pending response until that lock is acquired.
     read?.dropUnused?.([...noteIds].map((id) => base + "/notes/" + id));
-  }, [workspace.panes, side, companion?.id, read]);
+  }, [workspace.panes, read]);
   const sessionRef = useRef(sessions);
   sessionRef.current = sessions;
   useEffect(() => {
@@ -392,9 +388,10 @@ function Workspace({
   }, []);
   useEffect(() => {
     store(storage, layout);
-    store(key, workspace);
+    const { trails, destination, ...saved } = workspace;
+    store(key, saved);
     for (const id of pads.current.keys())
-      if (id !== "companion" && !workspace.panes.some((p) => p.id === id))
+      if (!workspace.panes.some((p) => p.id === id))
         pads.current.delete(id);
   }, [workspace, prefs]);
   useEffect(() => {
@@ -432,40 +429,51 @@ function Workspace({
       live = false;
     };
   }, [current?.id, all, side, view]);
-  useEffect(() => {
-    if (!menu) return;
-    const outside = (e) => {
-      if (!(e.target as HTMLElement).closest(".ex-menu")) M(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = popupRef.current;
+    if (!node || !menu) return;
+    const release = placeMenu(node, menu.x, menu.y, menu.origin);
+    const origin = menu.origin || document.activeElement;
+    menuItems(node)[0]?.focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => {
+      if (!node.contains(e.target as Node)) M(null);
     };
-    const key = (e) => {
-      if (e.key === "Escape") M(null);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        e.stopImmediatePropagation();
+        M(null);
+        origin?.focus?.({ preventScroll: true });
+      } else if (node.contains(e.target as Node)) moveInMenu(node, e);
     };
     window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
     return () => {
+      release();
       window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("keydown", key);
+      window.removeEventListener("keydown", key, true);
     };
   }, [menu]);
   useLayoutEffect(() => {
     const ctx = () => ({
       project: pid,
-      ...(src
+      ...(contextSource
         ? {
-            source: src.id,
-            section: clip.source === src.id ? clip.section || 0 : 0,
+            source: contextSource.id,
+            section: clip.source === contextSource.id ? clip.section || 0 : 0,
           }
         : {}),
       ...((active && pad.current?.get()) || {}),
     });
     const value = ctx(),
       selection =
-        (clip.source === src?.id && clip.selection) || value.selection || "";
+        (clip.source === contextSource?.id && clip.selection) || value.selection || "";
     onContext({
       ...value,
       text: undefined,
       selection: undefined,
-      label: [active?.name, src?.title, selection.slice(0, 80)]
+      label: [active?.name, contextSource?.title, selection.slice(0, 80)]
         .filter(Boolean)
         .join(" · "),
     });
@@ -477,7 +485,7 @@ function Workspace({
     return () => {
       delete (window as any).__atlasExploration;
     };
-  }, [active?.id, src?.id, ready, clip, view, slot, sessions]);
+  }, [active?.id, contextSource?.id, ready, clip, view, slot, sessions]);
   useEffect(() => {
     const insert = (event: CustomEvent) => {
       const { note, project, answer, id } = event.detail;
@@ -502,15 +510,7 @@ function Workspace({
   function changed() {
     C((v) => v + 1);
   }
-  function chooseCompanion(id: string) {
-    anchorNote(null);
-    const index = workspace.panes.findIndex((p) => pathFor(p) === id);
-    if (index >= 0) setWorkspace((old) => ({ ...old, active: index }));
-    state({ pad: id, side: index >= 0 ? "" : "companion", drawer: false });
-  }
   function panel(name: string) {
-    if (name === "companion" && visibleNote)
-      return chooseCompanion(companion.id);
     state({ side: side === name ? "" : name, drawer: false });
   }
   function revealItem(item?: Row, force = false) {
@@ -546,41 +546,27 @@ function Workspace({
       fold: old.fold.filter((p) => p !== "@root" && !parent.startsWith(p)),
     }));
   }
-  function openTab(id: string, focus?: any, side = false, isSource = false) {
-    revealItem(by(id));
+  function openTab(path: string, focus?: Row, side = false) {
+    revealItem(by(idOf(path)));
     Q({});
-    J(focus ? { id, slot: side ? null : slot, focus } : null);
-    const target = isSource ? paperPrefix + id : id;
-    setWorkspace((old) => openFile(old, target, side));
-    state({ drawer: false });
+    setWorkspace(old => openItemTab(old, path, side, focus));
+    state({ drawer: false, side: "" });
   }
   function openNote(id, anchor?: string, side = false) {
-    openTab(id, anchor ? { text: anchor } : null, side);
-    if (layout.side === "companion") state({ side: "" });
+    openTab(id, anchor ? { text: anchor } : undefined, side);
   }
   function openSource(id, where?: Row, side = false) {
-    const matching = note?.refs.find((r) => r.id === id);
-    const index = workspace.panes.findIndex(
-      (p) => pathFor(p) === paperPrefix + id,
-    );
-    if (!side && index >= 0 && index !== workspace.active) {
-      revealItem(by(id));
-      Q({});
-      J(where ? { id, slot: workspace.panes[index].id, focus: where } : null);
-      setWorkspace((old) => ({ ...old, active: index }));
-      state({ side: "", pad: matching ? note.id : "", drawer: false });
-      return;
-    }
-    openTab(id, where, side, true);
-    if (matching && !side) {
-        state({ side: "companion", pad: note.id });
-    } else if (
-      side ||
-      (layout.pad && !by(layout.pad)?.refs?.some((r) => r.id === id))
-    ) {
-      state({ pad: matching ? note.id : "", side: "" });
-    }
+    if (!side && note && (cited.get(note.id)?.has(id) || pair))
+      return locateSource(id, where, note, slot);
+    openTab(paperPrefix + id, where, side);
   }
+  useEffect(() => listenForFile("learning", pid, ({relative,page}) => {
+    const match = [...itemIndex.values()].find(n => chatPath(n) === relative && !n.id.startsWith("disk:"));
+    if (!match) return false;
+    if (match.refs) openNote(match.id);
+    else openSource(match.id, page ? {pdf_page_index:page-1} : undefined);
+    return true;
+  }));
   async function registerLocalFile(item: Row) {
     const source = await request({
       op: "open_file",
@@ -733,11 +719,11 @@ function Workspace({
         if (tab.path === target) next = closeTab(next, tab.id);
       return mapSavedTabs(next, (path) => (path === target ? null : path));
     });
-    if (src?.id === id) state({ side: "", pad: "" });
+    if (src?.id === id) state({ side: "" });
     if (selected === id) S("");
     await reload();
   }
-  function show(type, item?, event?: any, parent = "", sourceIds?: string[]) {
+  function show(type, item?, event?: any, parent = "", sourceIds?: string[], tools?: React.ReactNode) {
     if (!["treeMenu", "sourceMenu", "actions", "add", "files"].includes(type)) {
       popup(type, item, parent);
       return;
@@ -748,24 +734,14 @@ function Workspace({
       type,
       item,
       sourceIds,
+      tools,
       parent,
-      x: Math.max(
-        6,
-        Math.min(
-          window.innerWidth - 240,
-          event?.type === "contextmenu" ? event.clientX : r?.left || 100,
-        ),
-      ),
-      y: Math.max(
-        6,
-        Math.min(
-          window.innerHeight - (type === "treeMenu" ? 420 : 342),
-          event?.type === "contextmenu" ? event.clientY : r?.bottom || 70,
-        ),
-      ),
+      origin: event?.currentTarget,
+      x: event?.type === "contextmenu" ? event.clientX : r?.left ?? 100,
+      y: event?.type === "contextmenu" ? event.clientY : r?.bottom ?? 70,
     });
   }
-  async function newReaderNote(quote = "", where = "") {
+  async function newReaderNote(src: Row, reader: string, quote = "", where = "") {
     const name =
       src.title
         .replace(/[\\/:]/g, " ")
@@ -781,52 +757,44 @@ function Workspace({
       location: where,
     });
     await reload();
-    state({ pad: x.id, side: "companion", drawer: false });
+    showLinkedNote(src, reader, x.id);
   }
-  function excerpt(pick, kind?: string) {
-    if (!src || (!pick.quote && !pick.rects?.length)) return;
-    const { label, md } = citationMarkdown(src, pick, kind);
-    const linkedPane =
-      visibleNote ||
-      workspace.panes.find((p) => related.some((n) => n.id === pathFor(p)));
-    if (linkedPane && side !== "companion") {
-      const target = padFor(linkedPane.id).current;
-      if (target?.get()?.note) {
-        target.insert(md, true);
-        return;
-      }
-    }
-    if (companion && side === "companion") {
-      if (!pad.current?.get()?.note) {
-        E(
-          tr(
-            "The note is still loading. Try the selection again.",
-            "笔记仍在加载，请稍后再试。",
-          ),
-        );
-        return;
-      }
-        state({ side: "companion", drawer: false });
-      pad.current.insert(md, true);
-      return;
-    }
-    act(() => newReaderNote(md, label));
+  function showLinkedNote(source: Row, reader: string, id: string, focus?: Row) {
+    state({ side: "", drawer: false });
+    setWorkspace(old => showNote(old, reader, source.id, id, !!prefs.stackedNotes, focus));
   }
-  function locateSource(id: string, where?: Row) {
-    const shown = workspace.panes.find(p => pathFor(p) === paperPrefix + id);
-    if (shown && where) {
-      J({ id, slot: shown.id, focus: where });
-      return;
-    }
-    openSource(id, where, !!where && !note?.refs?.some(r => r.id === id));
+  function excerpt(source: Row, reader: string, pick: Row, kind?: string) {
+    if (!pick.quote && !pick.rects?.length) return;
+    const { label, md } = citationMarkdown(source, pick, kind);
+    const paired = pairs.find(p => p.reader === reader);
+    const visible = workspace.panes.filter(p => by(pathFor(p))?.refs);
+    const related = linkedNotes(source);
+    const matching = visible.filter(p => related.some(n => n.id === pathFor(p)));
+    const editor = paired?.editor || (matching.length === 1 && matching[0].id) ||
+      (visible.length === 1 && visible[0].id);
+    if (editor) {
+      const target = padFor(editor).current;
+      if (!target?.get()?.note) return E(tr("Note is still loading.", "笔记仍在加载。"));
+      target.insert(md, true);
+      showLinkedNote(source, reader, pathFor(visible.find(p => p.id === editor)));
+    } else if (visible.length) {
+      M({ type: "excerpt", x: Math.max(8, innerWidth / 2 - 110), y: Math.max(8, innerHeight / 2 - 120),
+        notes: visible, source, reader, md });
+    } else act(() => newReaderNote(source, reader, md, label));
   }
-  function link(hash: string, origin: Row) {
+  function locateSource(id: string, focus: Row | undefined, origin: Row, editor: string, at?: number) {
+    if (!origin?.refs) return openSource(id, focus);
+    const ids = [...(cited.get(origin.id) || [])];
+    state({ side: "", drawer: false });
+    setWorkspace(old => showOriginal(old, editor, origin.id, { id, focus }, ids, !!prefs.stackedNotes, at));
+  }
+  function link(hash: string, origin: Row, editor = slot) {
     if (!/^#(source|image|note)\//.test(hash)) {
       act(async () => {
         const page = hash.match(/[?#&](?:pdf[-_]?)?page=(\d+)/i)?.[1];
         const path = decodeURIComponent(hash.split(/[?#]/)[0]).normalize();
         const resource = path.match(/\/sources\/(source_[\w-]+)(?:\/file)?$/)?.[1];
-        const parts = path.startsWith("/") ? [] : origin.name.split("/").slice(0,-1);
+        const parts = path.startsWith("/") ? [] : (origin.name || origin.file || "").split("/").slice(0,-1);
         for (const part of path.split("/")) {
           if (part === "..") parts.pop();
           else if (part && part !== ".") parts.push(part);
@@ -837,12 +805,12 @@ function Workspace({
         const exact = candidates.filter(n => key(n) === target);
         const names = candidates.filter(n => key(n).split("/").pop() === parts.at(-1));
         const match = resource ? by(resource) : !path
-          ? (src && origin.refs?.some(r => r.id === src.id) ? src : by(origin.refs?.[0]?.id))
+          ? (by(pairs.find(p => p.editor === editor)?.source) || by(origin.refs?.[0]?.id))
           : exact.find(n => !n.id.startsWith("disk:")) || exact[0] || (names.length === 1 && names[0]);
         if (!match) throw new Error(tr("Link not found in this project.", "当前项目中找不到此链接对应的文件。"));
         if (match.refs) return openNote(match.id);
         const source = match.id.startsWith("disk:") ? await registerLocalFile(match) : match;
-        locateSource(source.id, page ? {pdf_page_index: Math.max(0, +page - 1)} : undefined);
+        locateSource(source.id, page ? {pdf_page_index: Math.max(0, +page - 1)} : undefined, origin, editor);
       });
       return;
     }
@@ -853,11 +821,12 @@ function Workspace({
         if (by(id)) openNote(id, anchor);
         else popup("linked", { id, anchor });
       }
-      if (kind === "image" && by(id)?.format === "image") return openSource(id);
-      if (kind === "source" && by(id))
+      if (kind === "image" && by(id)?.format === "image") return locateSource(id, undefined, origin, editor);
+      if (kind === "source" && !by(id)) return E(tr("Source unavailable.", "原文不可用。"));
+      if (kind === "source")
         locateSource(
           id,
-          encoded ? JSON.parse(decodeURIComponent(encoded)) : null,
+          encoded ? JSON.parse(decodeURIComponent(encoded)) : undefined, origin, editor,
         );
     } catch (e) {
       report(e);
@@ -867,96 +836,34 @@ function Workspace({
     find = tr("Search notes", "搜索笔记"),
     book = tr("From library", "从文献创建笔记"),
     newNote = tr("New note", "新建笔记");
-  const stackedNotes = !!prefs.stackedNotes;
-  const companionTools = src && side === "companion" && (
-    <>
-      <button
-        className="ex-companion-choice"
-        aria-label={tr("Switch companion notes", "切换伴读笔记")}
-        data-count={related.length}
-        aria-haspopup="menu"
-        aria-expanded={!!noteAnchor}
-        title={tr("Switch companion notes", "切换伴读笔记")}
-        onClick={(e) =>
-          anchorNote(noteAnchor ? null : atButton(e.currentTarget))
-        }
-      >
-        <NotebookPen size={14} />
-        {!companion && tr("Companion notes", "伴读笔记")}
-        <ChevronDown size={13} />
-      </button>
-      {noteAnchor && (
-        <Nearby
-          menu
-          anchor={noteAnchor}
-          className="ex-project-list ex-note-list"
-          label={tr("Companion notes", "伴读笔记")}
-          close={() => anchorNote(null)}
-        >
-          {related.map((n) => (
-            <button
-              key={n.id}
-              title={n.name}
-              role="menuitemradio"
-              aria-checked={companion?.id === n.id}
-              onClick={() => chooseCompanion(n.id)}
-            >
-              <FileText size={14} />
-              <span translate="no">{n.name}</span>
-              {companion?.id === n.id && <Check size={14} />}
-            </button>
-          ))}
-          <button
-            role="menuitem"
-            onClick={() => {
-              anchorNote(null);
-              act(() => newReaderNote());
-            }}
-          >
-            <Plus size={14} />
-            {tr("Write a linked note", "新建关联笔记")}
-          </button>
-          <button
-            role="menuitem"
-            data-companion-layout
-            onClick={() => {
-              anchorNote(null);
-              state({ stackedNotes: !stackedNotes });
-            }}
-          >
-            {stackedNotes ? <Columns2 size={14} /> : <Rows2 size={14} />}
-            {stackedNotes
-              ? tr("Show notes on the right", "将笔记放在右侧")
-              : tr("Show notes below", "将笔记放在下方")}
-          </button>
-        </Nearby>
-      )}
-      {!companion && <span className="ex-spacer" />}
-      <Icon data-new-companion title={newNote} onClick={() => act(() => newReaderNote())}>
-        <Plus />
-      </Icon>
-      {companion && (
-        <Icon
-          data-open-main-note
-          title={tr("Open note in main editor", "在主编辑区打开笔记")}
-          onClick={() => openNote(companion.id)}
-        >
-          <ArrowUpRight />
-        </Icon>
-      )}
-      <Icon
-        title={tr("Close", "关闭")}
-        onClick={() => panel("companion")}
-      >
-        <PanelRightClose />
-      </Icon>
-    </>
-  );
+  function pickerActions(pane: string) {
+    const pair = pairs.find(p => p.editor === pane || p.reader === pane);
+    const tree = workspace.splitTree;
+    const parent = pair && tree && parentSplit(tree, pair.editor);
+    const stacked = parent?.axis === "y";
+    return {
+      manage: () => {
+        setWorkspace(old => ({ ...old, active: old.panes.findIndex(p => p.id === pane) }));
+        panel("sources");
+      },
+      stacked,
+      rotate: parent && [parent.first, parent.second].includes(pair.reader) ? () => {
+        state({ stackedNotes: !stacked });
+        setWorkspace(old => turnPair(old, pair.editor, pair.reader));
+      } : undefined,
+    };
+  }
   function renderNote(item: Row, paneId: string, close?: () => void) {
     const id = item.id;
     if (!sessions[id]) return null;
     const others = workspace.panes.filter((p) => pathFor(p) === id);
     const duplicate = others.length && others[0].id !== paneId;
+    const trail = workspace.trails?.[id];
+    const step = (delta: number) => {
+      const at = (trail?.at ?? -1) + delta;
+      const entry = trail?.entries[at];
+      return entry && by(entry.id) ? () => locateSource(entry.id, entry.focus, item, paneId, at) : undefined;
+    };
     return (
       <NotePad
         key={id}
@@ -965,13 +872,18 @@ function Workspace({
         session={sessions[id]}
         slot={duplicate ? paneId : ""}
         close={close}
-        {...{ storage, base, view, reload, openSource, popup, changed }}
+        {...{ storage, base, view, reload, popup, changed }}
+        picker={{
+          actions: { ...pickerActions(paneId), add: () => popup("link", item) },
+          current: pairs.find(p => p.editor === paneId)?.source,
+          open: (id, where) => locateSource(id, where, item, paneId),
+          back: step(-1), forward: step(1),
+        }}
         anchor={
-          anchor?.slot === paneId && anchor.id === id ? anchor.focus : null
+          anchor?.slot === paneId && anchor.path === id ? anchor.focus : null
         }
-        companionTools={paneId === "companion" ? companionTools : null}
         menu={show}
-        onLink={(href) => link(href, item)}
+        onLink={(href) => link(href, item, paneId)}
       />
     );
   }
@@ -1068,14 +980,20 @@ function Workspace({
           key={item.id}
           src={item}
           close={close}
-          {...{ base, excerpt, ask, act, link }}
+          {...{ base, ask, act }}
+          link={href => link(href, item, pane.id)}
+          excerpt={(pick, kind) => excerpt(item, pane.id, pick, kind)}
+          noteMenu={<NotePicker base={base} source={item.id} notes={linkedNotes(item)} sessions={sessions}
+            current={pairs.find(p => p.reader === pane.id)?.note}
+            actions={{ ...pickerActions(pane.id), add: () => act(() => newReaderNote(item, pane.id)) }}
+            open={(id, location) => showLinkedNote(item, pane.id, id, location)}/>}
           storage={pane.id === "0" ? storage : storage + ":pane:" + pane.id}
           focus={
-            anchor?.id === item.id && (!anchor.slot || anchor.slot === pane.id)
+            anchor?.path === path && anchor.slot === pane.id
               ? anchor.focus
               : null
           }
-          active={active}
+          active={active || pair?.reader === pane.id}
           context={Q}
         />
       );
@@ -1107,18 +1025,16 @@ function Workspace({
       </>
     );
   }
-  // Keep the same reader track mounted when companion notes open or close.
-  const readingPanes = [{
-    id: "workspace",
-    content: (
+  const editors = (
       <section className="ex-center">
         <ResearchTabs
           prepare={handoff.prepare}
-          layout={{ ...workspace, tabs: stripTabs, sidebar: left }}
+          layout={{ ...workspace, sidebar: left }}
+          chooseTab={chooseReadingTab}
           update={setWorkspace}
           nameOf={tabTitle}
           shareTarget={(path) => shareTarget(by(idOf(path)))}
-          chatFile={(path) => sendSources([by(idOf(path))])}
+          chatFiles={(paths) => sendSources(paths.map(path => by(idOf(path))).filter(Boolean))}
           iconOf={(path) =>
             by(idOf(path))?.format === "image" ? ImageIcon : undefined
           }
@@ -1126,37 +1042,7 @@ function Workspace({
           canReveal={(path) => !!by(idOf(path))}
           reveal={(path) => revealItem(by(idOf(path)), true)}
           showSidebar={() => ui.focusPanels ? ui.revealPanel("directory", true) : state({ left: true, drawer: true, side: "" })}
-          actions={
-            <>
-              <Icon title={tr("Quick note", "随手记") + " ⇧⌘J"} onClick={quick}>
-                <StickyNote />
-              </Icon>
-              <Icon
-                title={addTitle}
-                onClick={(e) => show("add", null, e, folder)}
-              >
-                <Plus />
-              </Icon>
-              {src && (
-                <Icon
-                  title={tr("Companion notes", "伴读笔记")}
-                  pressed={side === "companion"}
-                  onClick={() => panel("companion")}
-                >
-                  <NotebookPen />
-                </Icon>
-              )}
-              {current && (
-                <Icon
-                  title={tr("Sources and links", "来源与关联")}
-                  pressed={side === "sources"}
-                  onClick={() => panel("sources")}
-                >
-                  <BookOpenText />
-                </Icon>
-              )}
-            </>
-          }
+          actions={<Icon title={addTitle} onClick={(e) => show("add", null, e, folder)}><Plus /></Icon>}
         />
         {error && (
           <button role="alert" onClick={() => E("")}>
@@ -1194,41 +1080,7 @@ function Workspace({
           {editorPane}
         </WorkspacePanes>
       </section>
-    ),
-  }];
-  if (src && side === "companion") {
-    readingPanes.push({
-      id: "companion",
-      content: (
-        <aside className="ex-side ex-companion" {...companionSurface}>
-          {!companion && <div className="ex-strip">{companionTools}</div>}
-          {companion ? (
-            renderNote(companion, "companion")
-          ) : (
-            <div className="ex-scroll">
-              {related.map((n) => (
-                <button
-                  key={n.id}
-                  className="ex-row"
-                  onClick={() => chooseCompanion(n.id)}
-                >
-                  <FileText />
-                  <span>{n.name}</span>
-                </button>
-              ))}
-              <button
-                className="ex-muted"
-                onClick={() => act(() => newReaderNote())}
-              >
-                <Plus size={14} />
-                {tr("Write a linked note", "新建关联笔记")}
-              </button>
-            </div>
-          )}
-        </aside>
-      ),
-    });
-  }
+  );
   const tasks = view.handoffs.slice().sort((a, b) => b.time - a.time);
   return (
     <div className="ex-desk" ref={desk}>
@@ -1349,17 +1201,7 @@ function Workspace({
             }
           />
         )}
-        <ResizablePanes
-          className="ex-reading-panes"
-          tracks={readingPanes}
-          storageKey={storage + (stackedNotes ? ":companion-heights" : ":companion-widths")}
-          label={stackedNotes
-            ? tr("Resize companion notes vertically", "调整伴读笔记高度")
-            : tr("Resize companion notes horizontally", "调整伴读笔记宽度")}
-          verticalStack={stackedNotes}
-          wrap={false}
-          minSize={stackedNotes ? 120 : 170}
-        />
+        {editors}
         {side === "sources" && current && (
           <aside className="ex-side ex-sources">
             <div className="ex-strip">
@@ -1481,11 +1323,25 @@ function Workspace({
         createPortal(
           <div
             className="ex-menu"
-            style={{ left: menu.x, top: menu.y }}
+            ref={popupRef}
             role="menu"
           >
-            {menu.type === "add" ? (
+            {menu.type === "excerpt" ? (
               <>
+                <strong>{tr("Insert into note", "引用到笔记")}</strong>
+                {menu.notes.map(p => <button key={p.id} onClick={() => {
+                  M(null);
+                  const target = padFor(p.id).current;
+                  if (target?.get()?.note !== pathFor(p)) return E(tr("Note changed.", "笔记已切换。"));
+                  target.insert(menu.md, true);
+                  showLinkedNote(menu.source, menu.reader, pathFor(p));
+                }}><FileText />{by(pathFor(p))?.name}</button>)}
+              </>
+            ) : menu.type === "add" ? (
+              <>
+                <button onClick={() => { M(null); quick(); }}>
+                  <StickyNote />{tr("Quick note", "随手记")}<kbd>⇧ ⌘ J</kbd>
+                </button>
                 <button onClick={() => popup("new", null, menu.parent)}>
                   <FilePlus2 />
                   {newNote}
@@ -1579,6 +1435,7 @@ function Workspace({
                   )
                 ) : (
                   <>
+                    {menu.tools && <div className="ex-note-more" onClick={() => M(null)}>{menu.tools}</div>}
                     <button onClick={() => popup("move", menu.item)}>
                       <PenLine />
                       {tr("Move to project…", "移到其他项目…")}
@@ -1601,10 +1458,10 @@ function Workspace({
                         ? tr("Allow AI renaming", "允许 AI 改名")
                         : tr("Keep file name", "锁定文件名")}
                     </button>
-                    <button onClick={() => popup("link", menu.item)}>
+                    {!menu.tools && <button onClick={() => popup("link", menu.item)}>
                       <Paperclip />
                       {tr("Link source", "关联资料")}
-                    </button>
+                    </button>}
                     <button onClick={() => popup("deliver", menu.item)}>
                       <Send />
                       {tr("Prepare handoff", "准备交接")}

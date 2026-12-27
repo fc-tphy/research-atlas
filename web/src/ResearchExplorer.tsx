@@ -1,4 +1,4 @@
-import { shareFile } from "./FileShare";
+import { downloadProjectFile, shareFile } from "./FileShare";
 import type { RenameTitle } from "./NameEditor";
 import { ThemeSidebar } from "./appearance";
 import {
@@ -169,6 +169,7 @@ export default function ResearchExplorer({
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const anchor = useRef(""),
+    branchSnapshot = useRef(""),
     tree = useRef<HTMLElement>(null),
     locked = useRef(false),
     pendingRow = useRef<{ path: string; focus: boolean } | null>(null),
@@ -287,32 +288,26 @@ export default function ResearchExplorer({
   }, [reveal, onRevealed]);
   useEffect(() => {
     if (!data.available || !rootOpen) return;
-    const controller = new AbortController();
+    const openPaths = new Set(expanded);
     const livePaths = expanded.filter((path) =>
-      ancestors(path).every((p) => expanded.includes(p)),
+      ancestors(path).every((p) => openPaths.has(p)),
     );
-    Promise.all(
-      livePaths.map(async (path) => {
-        try {
-          return [
-            path,
-            await api(
-              prefix +
-                "/tree?" +
-                new URLSearchParams({ path, folder_key: data.folder_key }),
-              "GET",
-              undefined,
-              controller.signal,
-            ),
-          ];
-        } catch (e) {
-          if (e.status === 404) return [path, []];
-          throw e;
-        }
-      }),
+    if (!livePaths.length) {
+      branchSnapshot.current = "";
+      branches((old) => Object.keys(old).length ? {} : old);
+      return;
+    }
+    const controller = new AbortController();
+    api(
+      prefix + "/tree/branches",
+      "POST",
+      { paths: livePaths, folder_key: data.folder_key, known: branchSnapshot.current },
+      controller.signal,
     )
-      .then((results) => {
-        if (!controller.signal.aborted) branches(Object.fromEntries(results));
+      .then((result) => {
+        if (controller.signal.aborted || result.unchanged) return;
+        branchSnapshot.current = result.snapshot;
+        branches(result.branches);
       })
       .catch((e) => {
         if (!controller.signal.aborted) error(e.message);
@@ -617,71 +612,74 @@ export default function ResearchExplorer({
   function menu(
     e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>,
     item: Item,
-    toolbar = false,
   ) {
     e.preventDefault();
     e.stopPropagation();
     if (locked.current) return;
-    const actions: EntryAction[] = [];
-    const add = (label: string, run: () => void) =>
-      actions.push({ label: t(label), run });
-    if (!toolbar) {
-      const items = itemsFor(item),
-        writable = items.every(mayMove),
-        single = items.length === 1;
-      if (!selected.includes(item.path)) {
-        select([item.path]);
-        anchor.current = item.path;
-      }
-      const file = single && !!item.path && !item.dir;
-      const here = destinationAnchor(e);
-      const to = (op: Clip["op"]) => () =>
-        pickDestination({
-          anchor: here,
-          operation: op,
-          paths: compact(items).map((i) => i.path),
-          run: (where) =>
-            void action({ op, items: compact(items), target: where }),
-        });
-      actions.push(
-        ...fileCommands({
-          open: file ? () => open(item.path) : undefined,
-          side: file ? () => side(item.path) : undefined,
-          chat: items.length && items.every(entry => entry.path && !entry.dir)
-            ? () => desk.sendToChat({projectPaths: items.map(i => i.path)})
-            : undefined,
-          share: items.length && items.every(entry => entry.path && !entry.dir)
-            ? () => shareFile(items.map(({path}) => ({
-                kind: "research", id: data.project.id, path, folder_key: data.folder_key,
-              })))
-            : undefined,
-          file: allowed(item) ? () => newItem(false, parent(item)) : undefined,
-          folder: allowed(item) ? () => newItem(true, parent(item)) : undefined,
-          cut: item.path && writable ? () => transfer(item, "move") : undefined,
-          copy: item.path ? () => transfer(item, "copy") : undefined,
-          paste: clip && allowed(item) ? () => paste(parent(item)) : undefined,
-          moveTo: item.path && writable ? to("move") : undefined,
-          copyTo: item.path ? to("copy") : undefined,
-          rename: !item.path
-            ? () => renameRoot(here)
-            : single && mayRename(item)
-              ? () => beginRename(item)
-              : undefined,
-          trash: items.every(mayDelete) ? () => confirmTrash(items) : undefined,
-          path: () => void copyPath(items, true),
-          relative: () => void copyPath(items, false),
-          reveal: single ? () => showInFolder(item.path) : undefined,
-        }, items.length),
-      );
-      if (single) {
-        add("在集成终端中打开", () => terminal(parent(item)));
-        add("AI 文件权限", () => access(item.path));
-      }
-      if (bridge && item.path && items.length)
-        actions.push({label:tr("Upload to server…","上传到服务器…"),
-          run:()=>bridge.ask({items:compact(items),anchor:here})});
+    const items = itemsFor(item),
+      writable = items.every(mayMove),
+      single = items.length === 1;
+    if (!selected.includes(item.path)) {
+      select([item.path]);
+      anchor.current = item.path;
     }
-    if (!item.path || toolbar) actions.push(...headerActions());
+    const file = single && !!item.path && !item.dir;
+    const here = destinationAnchor(e);
+    const to = (op: Clip["op"]) => () =>
+      pickDestination({
+        anchor: here,
+        operation: op,
+        paths: compact(items).map((i) => i.path),
+        run: (where) =>
+          void action({ op, items: compact(items), target: where }),
+      });
+    const extras: EntryAction[] = [];
+    if (single) {
+      extras.push({ label: t("在集成终端中打开"), run: () => terminal(parent(item)) });
+      extras.push({ label: t("AI 文件权限"), run: () => access(item.path) });
+    }
+    if (bridge && item.path && items.length)
+      extras.push({label:tr("Upload to server…","上传到服务器…"),
+        run:()=>bridge.ask({items:compact(items),anchor:here})});
+    if (!item.path) extras.push(...headerActions(item));
+    const actions = fileCommands({
+      open: file ? () => open(item.path) : undefined,
+      side: file ? () => side(item.path) : undefined,
+      download: file ? () => void downloadProjectFile({
+        kind: "research", id: data.project.id, path: item.path, folder_key: data.folder_key,
+      }).catch(e => error(e.message)) : undefined,
+      chat: items.length && items.every(entry => entry.path && !entry.dir)
+        ? () => desk.sendToChat({projectPaths: items.map(i => i.path)})
+        : undefined,
+      share: items.length && items.every(entry => entry.path && !entry.dir)
+        ? () => shareFile(items.map(({path}) => ({
+            kind: "research", id: data.project.id, path, folder_key: data.folder_key,
+          })))
+        : undefined,
+      file: allowed(item) ? () => newItem(false, parent(item)) : undefined,
+      folder: allowed(item) ? () => newItem(true, parent(item)) : undefined,
+      upload: item.path && single && item.dir && allowed(item) ? () => chooseUpload(item) : undefined,
+      cut: item.path && writable ? () => transfer(item, "move") : undefined,
+      copy: item.path ? () => transfer(item, "copy") : undefined,
+      duplicate: item.path && items.every(i => allowed(i) && parentPath(i.path) === parentPath(item.path))
+        ? () => void action({ op: "copy", items: compact(items), target: parentPath(item.path), duplicate: true })
+        : undefined,
+      name: item.path ? () => void navigator.clipboard.writeText(
+        items.map(i => i.name).join("\n"),
+      ).catch(e => setMessage(e.message)) : undefined,
+      paste: clip && allowed(item) ? () => paste(parent(item)) : undefined,
+      moveTo: item.path && writable ? to("move") : undefined,
+      copyTo: item.path ? to("copy") : undefined,
+      rename: !item.path
+        ? () => renameRoot(here)
+        : single && mayRename(item)
+          ? () => beginRename(item)
+          : undefined,
+      trash: items.every(mayDelete) ? () => confirmTrash(items) : undefined,
+      path: () => void copyPath(items, true),
+      relative: () => void copyPath(items, false),
+      reveal: single ? () => showInFolder(item.path) : undefined,
+    }, items.length, extras);
     const origin = e.currentTarget,
       rect = origin.getBoundingClientRect();
     desk.setMenu({
@@ -697,7 +695,11 @@ export default function ResearchExplorer({
       folder_key: data.folder_key,
     }).catch((e) => setMessage(e.message));
   }
-  function headerActions(): EntryAction[] {
+  function chooseUpload(item: Item) {
+    uploadPath.current = parent(item);
+    uploading.current?.click();
+  }
+  function headerActions(destination: Item | undefined): EntryAction[] {
     return [
       ...explorerCommands(
         () => {
@@ -728,16 +730,13 @@ export default function ResearchExplorer({
       },
       {
         label: t("上传"),
-        disabled: !selectedItem || !allowed(target),
-        run: () => {
-          uploadPath.current = parent(target);
-          uploading.current?.click();
-        },
+        disabled: !destination || !allowed(destination),
+        run: () => chooseUpload(destination || root),
       },
       {
         label: t("从模板文件创建"),
-        disabled: !selectedItem || !allowed(target),
-        run: () => create("template", parent(target)),
+        disabled: !destination || !allowed(destination),
+        run: () => create("template", parent(destination || root)),
       },
       { label: t("更换当前课题的文件夹…"), run: rebind },
     ];
@@ -930,7 +929,7 @@ export default function ResearchExplorer({
       <ExplorerHeader
         create={(dir) => newItem(dir, parent(target))}
         disabled={!selectedItem || !allowed(target)}
-        actions={headerActions()}
+        actions={headerActions(selectedItem)}
       />
       <ExplorerFilter
         query={query}
@@ -966,7 +965,11 @@ export default function ResearchExplorer({
         aria-label={t("课题目录")}
         aria-busy={busy || Boolean(term && !page)}
         className="rs-file-tree rs-explorer-list workspace-explorer-list"
-        onContextMenu={(e) => menu(e, root)}
+        onContextMenu={(e) => {
+          if (e.currentTarget !== e.target) return;
+          onSelect();
+          menu(e, root);
+        }}
         onDragOver={(e) => hoverOver(e, root)}
         onDrop={(e) => void drop(e, root)}
         onDragLeave={(e) => {
@@ -978,6 +981,7 @@ export default function ResearchExplorer({
         }}
         onClick={(e) => {
           if (e.target === e.currentTarget) {
+            onSelect();
             select([""]);
             anchor.current = "";
           }

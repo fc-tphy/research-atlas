@@ -1,8 +1,19 @@
+import { ChatText } from "./ChatText";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MessageSquarePlus, Quote, X } from "lucide-react";
 import type { ChatQuote } from "./chatDraft";
 import { t } from "./locale";
+import { linkAt, readableAddress } from "./linkTargets";
+import { linkActions } from "./LinkMenu";
+import { useDesk } from "./workspaceUI";
+import { richFragment } from "./MenuOptions";
+
+// Keep the source on the corresponding bubble only, without duplicating it in DOM attributes.
+const messageText = new WeakMap<HTMLElement, string>();
+export function rememberMessage(raw: string) {
+  return (node: HTMLDivElement | null) => { if (node) messageText.set(node, raw); };
+}
 
 export function mergeQuotes(current: ChatQuote[], added: ChatQuote[]) {
   const items = current.slice();
@@ -22,7 +33,7 @@ export function ChatQuotes({ quotes, remove }: { quotes?: ChatQuote[]; remove?: 
           <summary title={author} aria-label={author + " · " + q.text}>
             <Quote size={12} aria-hidden="true" /><span>{q.text}</span>
           </summary>
-          <blockquote>{q.text}</blockquote>
+          <blockquote><ChatText text={q.text} /></blockquote>
         </details>
         {remove && <button type="button" title={t("移除引用")} aria-label={t("移除引用")} onClick={() => remove(q)}>
           <X size={12} aria-hidden="true" />
@@ -38,6 +49,40 @@ function messageAt(node: Node) {
   return element?.closest<HTMLElement>(messageSelector);
 }
 
+// A matrix is made of positioned glyphs and a hidden accessibility tree.
+// Treat a selected formula as one unit instead of copying both trees.
+export function selectedMathText(range: Range): string | undefined {
+  function equation(node: Node) {
+    const element = node instanceof Element ? node : node.parentElement;
+    return element?.closest<HTMLElement>("[data-atlas-tex]");
+  }
+  const first = equation(range.startContainer), last = equation(range.endContainer);
+  if (first && first === last) return first.dataset.atlasTex;
+  const root = range.commonAncestorContainer;
+  if (!(root instanceof Element) || !root.querySelector("[data-atlas-tex]")) return;
+  const part = range.cloneRange();
+  if (first) part.setStartBefore(first);
+  if (last) part.setEndAfter(last);
+  const copy = part.cloneContents();
+  const formulas = copy.querySelectorAll<HTMLElement>("[data-atlas-tex]");
+  if (!formulas.length) return;
+  for (const formula of formulas) formula.replaceWith(formula.dataset.atlasTex!);
+  for (const block of copy.querySelectorAll("p, li, pre, br, h1, h2, h3")) block.after("\n");
+  return copy.textContent?.trim();
+}
+
+export function copyChatMath(event: React.ClipboardEvent<HTMLElement>) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed || event.defaultPrevented) return;
+  const range = selection.getRangeAt(0);
+  const message = messageAt(range.startContainer);
+  if (!message || !event.currentTarget.contains(message) || message !== messageAt(range.endContainer)) return;
+  const text = selectedMathText(range);
+  if (!text) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+}
+
 function selectedMessages(body: HTMLElement, selection: Selection, range: Range): ChatQuote[] {
   if (!body.contains(range.commonAncestorContainer)) return [];
   const first = messageAt(range.startContainer), last = messageAt(range.endContainer);
@@ -47,12 +92,12 @@ function selectedMessages(body: HTMLElement, selection: Selection, range: Range)
   return messages.flatMap(el => {
     let text: string;
     if (single) {
-      text = selection.toString();
+      text = selectedMathText(range) ?? selection.toString();
     } else {
       const part = range.cloneRange();
       if (el !== first) part.setStart(el, 0);
       if (el !== last) part.setEnd(el, el.childNodes.length);
-      text = part.toString();
+      text = selectedMathText(part) ?? part.toString();
     }
     return text.trim() ? [{id: el.dataset.quoteId!, role: el.dataset.quoteRole as ChatQuote["role"], text}] : [];
   });
@@ -66,6 +111,52 @@ export function AddSelectionToChat({ transcript, add }: {
 }) {
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const {menu, setMenu} = useDesk();
+  useEffect(() => {
+    const body = transcript.current;
+    if (!body) return;
+    function context(event: MouseEvent) {
+      const target = event.target;
+      if (event.defaultPrevented || !(target instanceof Element) ||
+          target.closest("input,textarea,[contenteditable=true]")) return;
+      const message = messageAt(target);
+      const link = linkAt(target);
+      const url = link && readableAddress(link);
+      const selection = window.getSelection();
+      const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+      const quotes = range && selection && range.intersectsNode(target)
+        ? selectedMessages(body!, selection, range) : [];
+      let text = quotes.map(q => q.text).join("\n\n");
+      let copyLabel = t("复制");
+      if (!quotes.length && !link && message && !target.closest("a,button,[role=button],summary")) {
+        const part = richFragment(target);
+        const raw = part?.text || messageText.get(message);
+        if (raw) {
+          text = raw;
+          copyLabel = part?.label || t("复制 Markdown");
+          quotes.push({id:message.dataset.quoteId!,role:message.dataset.quoteRole as ChatQuote["role"],text});
+        }
+      }
+      if (url && message) {
+        if (!quotes.length) {
+          quotes.push({id:message.dataset.quoteId!, role:message.dataset.quoteRole as ChatQuote["role"], text:url});
+        } else if (quotes.length === 1 && text.trim() === target.closest("a")?.textContent?.trim() && !text.includes(url)) {
+          quotes[0].text = text.trim() + "\n" + url;
+        }
+      }
+      if (!quotes.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setCandidate(null);
+      const actions = [
+        {label:t("发送到 AI 对话"), run:() => { add(quotes); selection?.removeAllRanges(); }},
+        ...(text ? [{label:copyLabel, run:() => void navigator.clipboard.writeText(text)}] : []),
+      ];
+      setMenu({origin:message || body!, x:event.clientX, y:event.clientY, actions:link ? linkActions(link, actions) : actions});
+    }
+    body.addEventListener("contextmenu", context);
+    return () => body.removeEventListener("contextmenu", context);
+  }, [transcript, setMenu, add]);
   useEffect(() => {
     const body = transcript.current;
     if (!body) return;
@@ -143,7 +234,7 @@ export function AddSelectionToChat({ transcript, add }: {
       window.removeEventListener("blur", clear);
     };
   }, [transcript]);
-  return candidate && createPortal(
+  return !menu && candidate && createPortal(
     <button type="button" ref={button} className="cx-selection-action"
       style={{ left: candidate.left, top: candidate.top, maxWidth: candidate.maxWidth }}
       onPointerDown={e => e.preventDefault()} onClick={() => {
