@@ -81,7 +81,11 @@ export function migrateDrafts(scope: DraftScope, result: FileResult) {
 }
 
 export const explorerMime = "application/x-atlas-research-files";
-export async function externalFiles(transfer: DataTransfer) {
+export async function visitDroppedFiles(
+  transfer: DataTransfer,
+  file: (file: File, path: string) => Promise<void> | void,
+  directory: (path: string) => boolean,
+) {
   // Capture the entries during the drop event. Browsers clear DataTransfer afterwards.
   const roots = Array.from(transfer.items || [])
     .filter((item) => item.kind === "file")
@@ -90,19 +94,6 @@ export async function externalFiles(transfer: DataTransfer) {
       file: item.getAsFile(),
     }));
   const fallback = Array.from(transfer.files);
-  const output: { path: string; directory?: boolean; data?: string }[] = [];
-  let bytes = 0;
-  async function file(f: File, path: string) {
-    bytes += f.size;
-    if (bytes > 64 * 1024 ** 2) throw new Error(t("导入文件每批最多 64 MiB"));
-    const data = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1]);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(f);
-    });
-    output.push({ path, data });
-  }
   async function visit(entry: FileSystemEntry, parent: string) {
     const path = parent ? parent + "/" + entry.name : entry.name;
     if (entry.isFile) {
@@ -111,7 +102,7 @@ export async function externalFiles(transfer: DataTransfer) {
       );
       await file(f, path);
     } else if (entry.isDirectory) {
-      output.push({ path, directory: true });
+      if (!directory(path)) return;
       const reader = (entry as FileSystemDirectoryEntry).createReader();
       while (true) {
         const children = await new Promise<FileSystemEntry[]>((r, j) =>
@@ -128,5 +119,25 @@ export async function externalFiles(transfer: DataTransfer) {
       else if (root.file) await file(root.file, root.file.name);
     }
   } else for (const item of fallback) await file(item, item.name);
+}
+
+export async function externalFiles(transfer: DataTransfer) {
+  const output: { path: string; directory?: boolean; data?: string }[] = [];
+  let bytes = 0;
+  async function file(f: File, path: string) {
+    bytes += f.size;
+    if (bytes > 64 * 1024 ** 2) throw new Error(t("导入文件每批最多 64 MiB"));
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(f);
+    });
+    output.push({ path, data });
+  }
+  await visitDroppedFiles(transfer, file, path => {
+    output.push({ path, directory: true });
+    return true;
+  });
   return output;
 }

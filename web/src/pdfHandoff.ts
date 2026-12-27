@@ -131,6 +131,13 @@ export function retireSurface(surface: HTMLCanvasElement, allowReuse: boolean) {
   timer = setTimeout(release, 1200);
 }
 
+// A reservation is only a hint. Leave the pixels in the cache until the
+// mounted reader can verify its actual viewport, even on a cancelled click.
+export function peekSurfaceText(page: PDFPageProxy) {
+  const hit = recent && published.get(recent);
+  if (hit?.owner.deref() === page && hit.textResult.status === "fulfilled") return hit.textResult;
+}
+
 export function takeSurface(page: PDFPageProxy, view: PageViewport, width: number, height: number) {
   const bitmap = recent;
   const hit = bitmap && published.get(bitmap);

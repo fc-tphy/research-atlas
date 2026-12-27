@@ -123,10 +123,8 @@ svg.lucide {
   background: var(--surface);
 }
 .shell.has-assistant[class] {
-  grid-template-columns: var(--nav-track, 52px) minmax(0, 1fr) var(
-      --module-ai-width,
-      352px
-    );
+  --assistant-size: clamp(240px, var(--module-ai-width, 352px), var(--module-ai-limit, 100%));
+  grid-template-columns: var(--nav-track, 52px) minmax(0, 1fr) var(--assistant-size);
 }
 .shell[class] > .sidebar {
   display: flex;
@@ -631,8 +629,8 @@ button.tab-dismiss > svg.lucide {
   align-items: center;
   gap: 0 7px;
 }
-.file-state {
-  color: var(--muted);
+.work-title-math .katex {
+  font-size: 1.04em;
 }
 .work-table.atlas-grid .work-title {
   padding: 0;
@@ -658,11 +656,24 @@ button.tab-dismiss > svg.lucide {
 .cell-priority {
   font-variant-numeric: tabular-nums;
 }
-.file-state {
+.atlas-grid button.file-state {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 2px 3px;
+  min-width: 22px;
+  justify-content: center;
+  font: inherit;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   vertical-align: middle;
+}
+.atlas-grid button.file-state:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--mint);
 }
 [data-resource-id] {
   cursor: default;
@@ -727,12 +738,15 @@ button.tab-dismiss > svg.lucide {
 }
 .resource-menu {
   position: fixed;
-  z-index: 50;
+  width: max-content;
+  z-index: 1250;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   max-width: min(90vw, 360px);
   max-height: 80dvh;
   overflow: auto;
   padding: 4px;
-  min-width: 145px;
+  min-width: min(145px, 90vw);
   border: 1px solid var(--control-edge);
   border-radius: 6px;
   background: var(--surface);
@@ -744,7 +758,8 @@ button.tab-dismiss > svg.lucide {
   width: 100%;
   text-align: start;
   font: 400 var(--ui-text)/var(--ui-line) var(--body);
-  padding: 6px 9px;
+  padding: 4px 9px;
+  border-radius: 4px;
 }
 .resource-menu button:hover {
   background: var(--mint);
@@ -974,7 +989,7 @@ button.tab-dismiss > svg.lucide {
   .shell .module-assistant {
     grid-area: 2/2/3/-1;
     justify-self: end;
-    width: min(100%, var(--module-ai-width, 352px));
+    width: min(100%, var(--assistant-size));
     z-index: 4;
     background: var(--surface);
   }
@@ -1044,17 +1059,25 @@ button.tab-dismiss > svg.lucide {
 }
 .module-divider {
   position: absolute;
-  left: -3px;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  z-index: 3;
+  inset: 0 auto 0 -5px;
+  width: 10px;
+}
+.desk-divider,
+.module-divider {
+  /* Keep both sides of the hit area above the narrow-screen assistant (5). */
+  z-index: 6;
   cursor: col-resize;
   touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
 }
-.module-divider:hover,
-.module-divider:focus-visible {
-  background: color-mix(in srgb, var(--green) 35%, transparent);
+:is(.desk-divider, .module-divider):is(:hover, :active, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 calc(50% - 1px);
+  width: 2px;
+  background: var(--green);
+  pointer-events: none;
 }
 /* CodeMirror paints selections behind its lines and suppresses native selection.
    Keep the selected range distinct from the caret line, even after a toolbar click. */
@@ -1324,11 +1347,11 @@ button.tab-dismiss > svg.lucide {
   padding:4px 9px;
   border-radius:4px;
 }
-.resource-menu.editor-menu button[data-divider] {
+.resource-menu > button[data-divider] {
   margin-top:7px;
   position:relative;
 }
-.resource-menu.editor-menu button[data-divider]::before {
+.resource-menu > button[data-divider]::before {
   content:'';
   position:absolute;
   inset:-4px 5px auto;
@@ -1345,6 +1368,13 @@ button.tab-dismiss > svg.lucide {
 .pdf-scroll, .wa-pages, .ex-preview, .ex-editor .cm-scroller {
   scrollbar-gutter: stable;
   overflow-anchor: none;
+}
+
+/* Keep divider and editor paints off the window backing. One layer for the
+   visible split group, not one per file, page or tab. Opacity promotion keeps
+   viewport-relative popovers anchored to the viewport. */
+.shell[data-desktop="true"] :is(.rs-panes,.reading-area).atlas-splits[data-multiple="true"] {
+  will-change: opacity;
 }
 
 /* Desktop traffic lights share the first visible toolbar. Preserve native drag

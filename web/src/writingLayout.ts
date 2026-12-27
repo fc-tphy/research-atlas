@@ -12,6 +12,9 @@ import { pathFor } from "./writingUtils";
 // File tabs use stable resource IDs, so a rename doesn't break a pane or its history.
 export const preview = "compiled-pdf";
 export const buildPrefix = ":build-output:";
+export function readWritingLayout(key: string, storage = localStorage) {
+  return readLayout(key, undefined, storage, buildPrefix);
+}
 export const fileTab = (path: string) =>
   !!path && !path.startsWith(":") && path !== preview;
 export function panePath(layout: Layout, pane = layout.panes[layout.active]) {
@@ -57,13 +60,14 @@ export function counterpart(
     .sort((a, b) => a.distance - b.distance);
   const visible = ordered.find((p) => p.path === path);
   if (visible) return { layout, slot: visible.id };
+  const toSource = fileTab(path);
   const editor =
-    path !== preview && ordered.find((p) => isTeX(pathFor(data, p.path) || ""));
+    toSource && ordered.find((p) => isTeX(pathFor(data, p.path) || ""));
   const next = openFile(
     { ...layout, active: editor ? editor.i : from },
     path,
     !editor,
-    !editor && path !== preview, // Place a new source pane before the PDF.
+    !editor && toSource, // Place a new source pane before the PDF.
   );
   const slot = next.panes[next.active].id;
   return {
@@ -113,7 +117,7 @@ export function restoreWriting(
     : data.targets.find((t) => t.id === data.active)?.resource ||
       files[0] ||
       "";
-  let layout = validFiles(readLayout(key + "-workspace"), data);
+  let layout = validFiles(readWritingLayout(key + "-workspace"), data);
   if (!localStorage.getItem(key + "-workspace")) {
     for (const id of saved.tabs || [])
       if (files.includes(id)) layout = openFile(layout, id);

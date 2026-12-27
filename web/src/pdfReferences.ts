@@ -1,4 +1,5 @@
 import { referenceText } from "./pdfReferenceText";
+import { pdfFrame } from "./pdfDocument";
 import { Util } from "pdfjs-dist";
 import { canonicalLabel, type DestinationKind, type ReadingNavigation, type Target } from "./pdfNavigation";
 import type {
@@ -420,9 +421,7 @@ async function excerptImage(
     h = bottom - y;
   if (w < 2 || h < 2) return;
   const scale = Math.min(2.3, 1250 / w, 1250 / h),
-    canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(w * scale);
-  canvas.height = Math.ceil(h * scale);
+    canvas = pdfFrame(Math.ceil(w * scale), Math.ceil(h * scale));
   const ctx = canvas.getContext("2d", { willReadFrequently: trim })!;
   const render = l.page.render({
     canvas,

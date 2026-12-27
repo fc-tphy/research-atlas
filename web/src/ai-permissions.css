@@ -247,6 +247,8 @@
 .action-request :is(bdi,small,span) { min-width:0; overflow-wrap:anywhere; }
 .action-request :is(label,strong), .action-grants h3 { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
 .action-request :is(input,select) { min-width:0; width:100%; border:1px solid var(--line); padding:5px 7px; border-radius:5px; background:var(--surface); }
+.rs-request .approval-modifier { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; font-size:var(--hint-size); }
+.rs-request .approval-modifier input[type="checkbox"] { flex:none; width:auto; margin:0; padding:0; }
 .action-request :is(pre,code), .action-grants code { display:block; overflow-wrap:anywhere; white-space:pre-wrap; font:400 var(--hint-size)/1.45 var(--code); user-select:text; }
 .action-request pre { max-height:12em; overflow:auto; padding:7px; border:1px solid var(--line); border-radius:5px; margin:0; }
 .action-request small, .action-grants small { font-size:var(--hint-size); color:var(--soft); }
@@ -281,14 +283,50 @@
 }
 
 .site-accounts { container-type: inline-size; }
-.account-services { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; }
+.site-accounts .account-summary { justify-content: space-between; }
+.account-category { border-top: 1px solid var(--line); padding: 12px 0 9px; }
+.account-category h4 { font: 550 var(--meta-size)/1.4 var(--body); color: var(--soft); margin: 0 0 5px; }
+.account-services { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; }
 .account-services button {
-  border: 1px solid var(--line); color: var(--ink); padding-block: 10px;
-  font-weight: 550; overflow-wrap: anywhere;
+  display: grid; grid-template-columns: auto 1fr auto; text-align: start;
+  gap: 8px; padding: 9px 6px; color: var(--ink); overflow-wrap: anywhere;
 }
 .account-services button svg, .account-row > svg { color: var(--green); flex: none; }
+.account-services button svg:last-child { color: var(--muted); }
+@container (max-width: 380px) {
+  .account-services { grid-template-columns: minmax(0, 1fr); }
+}
 .site-accounts .permission-note { margin: 9px 0; }
 .site-accounts .account-title { margin: 18px 0 5px; }
+.site-accounts .permission-group-link {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto;
+  gap: 3px 10px; width: 100%; padding: 11px 6px;
+  text-align: start; color: var(--ink); border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.permission-group-link :is(strong, small) {
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0;
+}
+.permission-group-link strong { font-weight: 550; }
+.permission-group-link small { max-width: 46cqi; text-align: end; }
+.permission-group-link svg:first-child { color: var(--green); }
+.permission-group-link svg:last-child { color: var(--soft); }
+.permission-detail-heading h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.saved-permissions { margin-top: 16px; }
+.saved-permissions .grant-heading { justify-content: space-between; }
+.saved-permissions .account-extra { padding: 7px; background: var(--mint); margin-bottom: 8px; }
+.saved-permission, .saved-permissions summary {
+  display: flex; align-items: center; gap: 9px; padding: 9px 6px;
+  border-top: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.saved-permission > :first-child, .saved-permissions summary .account-info { flex: 1; min-width: 0; }
+.saved-permissions summary { list-style: none; cursor: pointer; }
+.saved-permissions summary::-webkit-details-marker { display: none; }
+.saved-permissions summary:hover { background: var(--mint); }
+.saved-permissions details[open] summary svg { transform: rotate(90deg); }
+.saved-permissions details .saved-permission { margin-inline-start: 23px; }
+.saved-permissions .permission-revoke { font-size: var(--hint-size); }
+.saved-permissions .permission-revoke:hover:enabled { color: var(--red); }
 .account-row {
   display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
   gap: 7px 10px; padding-block: 11px; border-top: 1px solid var(--line);
@@ -311,7 +349,18 @@
 .account-spin { animation: account-spin .85s linear infinite; }
 @keyframes account-spin { to { transform: rotate(360deg); } }
 @container (max-width: 470px) {
-  .account-services { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .site-accounts .permission-group-link { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .permission-group-link svg { grid-row: 1 / 3; }
+  .permission-group-link svg:last-child { grid-column: 3; }
+  .permission-group-link small { grid-column: 2; max-width: none; text-align: start; }
+  .site-accounts .permission-group-link strong { grid-column: 2; }
   .account-row { grid-template-columns: auto minmax(0,1fr); }
   .account-buttons { grid-column: 2; }
 }
+
+.account-endpoint, .account-form .account-scope-list {display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px}
+.account-endpoint {justify-content:space-between}
+.account-endpoint small {overflow-wrap:anywhere}
+.account-endpoint a {display:inline-flex; align-items:center; gap:4px; font-size:0.92em; color:var(--accent)}
+.account-form .account-scope-list label {display:flex; align-items:center; gap:6px; cursor:pointer; min-height:24px}
+.account-form .account-client-file input[type=file] {font-size:0.9em; min-width:0; max-width:100%; height:auto}

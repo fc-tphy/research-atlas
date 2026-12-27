@@ -15,7 +15,7 @@ import {
   File,
   X,
 } from "lucide-react";
-import { TextLayer, type PageViewport } from "pdfjs-dist";
+import { TextLayer, type PageViewport, type PDFDocumentProxy } from "pdfjs-dist";
 import { replacePdfText, usePdfTextSelection } from "./pdfTextSelection";
 import "./reader.css";
 import { usePdfChat } from "./pdfChat";
@@ -27,15 +27,17 @@ import {
   pdfPixelRatio,
 } from "./pdfDocument";
 import { useWritingPages } from "./useWritingPages";
+import { usePdfRasterWidth } from "./usePdfRasterWidth";
+import { pageCopyActions } from "./MenuOptions";
 import { usePdfSurface } from "./appearance";
 import { tr, occurrences, outputPdfName } from "./writingUtils";
-import { pdfSearchBounds, pdfWordBounds, syncPage, textHint } from "./writingSyncText";
+import { pdfSearchBounds, pdfWordBounds, syncPage, pdfHint } from "./writingSyncText";
 
 function markerBounds(layout, mark, layer: HTMLElement) {
   if (!layout || !mark || layout.page !== mark.page) return null;
   const { view, top } = layout;
   if (mark.hint && layer) {
-    const word = pdfWordBounds(layer, view, mark.hint);
+    const word = pdfWordBounds(layer, view, mark.hint, view.convertToViewportPoint(mark.x, top - mark.y));
     if (word) return word;
   }
   if (mark.box) {
@@ -58,20 +60,24 @@ function markerBounds(layout, mark, layer: HTMLElement) {
   return { left, top: y, width: undefined, height: undefined };
 }
 
-export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
+export function WritingPdf({ pdf, storage, focus, linkPage, locate, report, actions }) {
   const area = useRef<HTMLDivElement>(null);
-  const [doc, D] = useState<any>(),
+  const [loaded, D] = useState<{url: string; doc: PDFDocumentProxy}>(),
     [query, Q] = useState(""),
     [find, F] = useState(false),
     [hits, H] = useState<any[]>([]),
     [idx, I] = useState(0);
   const [mark, M] = useState<any>();
   const url = pdf && "/api/v1/builds/" + pdf.id + "/pdf";
+  const doc = loaded?.doc;
+  const currentBuild = !!doc && loaded.url === url;
+  const retained = useRef<(() => void) | null>(null);
   const filename = pdf ? pdf.path || outputPdfName(pdf.entry) : "";
   const surface = usePdfSurface(filename);
   const crop = usePdfChat(filename, pdf?.id, report);
   const located = useRef(null);
   const pendingFocus = useRef(null);
+  const lastLink = useRef(null);
   const {
     pages,
     height,
@@ -90,9 +96,22 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
     onSize,
     measure,
   } = useWritingPages(area, doc, storage);
+  const rasterWidth = usePdfRasterWidth(pageWidth, layout ? doc : undefined, zoom, rotate);
+  // A rebuild changes the URL, not the reader. Hold the previous document
+  // until its replacement can be laid out, including on slow or failed loads.
+  useEffect(() => () => {
+    retained.current?.();
+    retained.current = null;
+  }, []);
   useEffect(() => {
-    if (!url) return;
+    if (!url) {
+      retained.current?.();
+      retained.current = null;
+      D(undefined);
+      return;
+    }
     let dead = false;
+    let adopted = false;
     const { file: task, release } = acquireSourceFile(url);
     task.promise
       .then(async (o) => {
@@ -100,17 +119,30 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
         const first = await o.getPage(1);
         if (!dead) {
           const view = first.getViewport({ scale: 1 });
-          measure(new Map([[1, view.height / view.width]]));
-          D(o);
+          // On rebuild use already measured sheet sizes as estimates. Resetting
+          // landscape pages to portrait and measuring them again moves the text
+          // twice even when the document has not changed at all.
+          const ratio = view.height / view.width;
+          measure((old) => {
+            if (old.get(1) !== ratio) return new Map([[1, ratio]]);
+            if (![...old.keys()].some(n => n > o.numPages)) return old;
+            return new Map([...old].filter(([n]) => n <= o.numPages));
+          });
+          retained.current?.();
+          retained.current = release;
+          adopted = true;
+          D({ url, doc: o });
           H([]);
           M(null);
         }
       })
-      .catch((e) => !dead && report(e.message));
+      .catch((e) => {
+        if (!adopted) release();
+        if (!dead) report(e.message);
+      });
     return () => {
       dead = true;
-      release();
-      D(undefined);
+      if (!adopted) release();
     };
   }, [url]);
   function change(n: number) {
@@ -122,14 +154,14 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
     ? tr("Switch to continuous scrolling", "切换到连续滚动")
     : tr("Switch to single page", "切换到单页");
   useEffect(() => {
-    if (doc && focus?.build === pdf?.id && focus?.page <= doc.numPages) {
+    if (currentBuild && focus?.build === pdf?.id && focus?.page <= doc.numPages) {
       const show = (position) => {
         if (pendingFocus.current !== focus) return;
         jump(position.page);
         M(position === focus ? focus : { ...focus, box: undefined, ...position });
       };
       pendingFocus.current = focus;
-      if (focus.hint && focus.alternatives?.length) {
+      if (focus.hint && (focus.alternatives?.length || focus.box?.[3] > 50)) {
         syncPage(doc, focus).then(show, () => show(focus));
       } else {
         show(focus);
@@ -140,7 +172,15 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
     return () => {
       pendingFocus.current = null;
     };
-  }, [focus, doc, pdf?.id]);
+  }, [focus, doc, currentBuild, pdf?.id]);
+  useEffect(() => {
+    // A link is a one-shot navigation. A subsequent compile should not
+    // rewind a reader that has scrolled away from that link.
+    if (currentBuild && linkPage && lastLink.current !== linkPage) {
+      lastLink.current = linkPage;
+      change(linkPage.page);
+    }
+  }, [doc, linkPage, currentBuild]);
   useEffect(() => {
     let dead = false;
     H([]);
@@ -155,7 +195,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
             text = await p.getTextContent();
           let ordinal = 0;
           for (const x of text.items) {
-            if (!x.str) continue;
+            if (!("str" in x) || !x.str) continue;
             const count = occurrences(x.str, query, false).length;
             for (let j = 0; j < count; j++)
               matches.push({
@@ -196,7 +236,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
   if (!pdf)
     return (
       <>
-        <div className="wa-bar wa-pdf-tools">{actions}</div>
+        <div className="wa-bar wa-pdf-tools" data-pane-drag>{actions}</div>
         <div className="wa-blank">
           <FileText size={34} strokeWidth={1.2} />
           <span>
@@ -209,6 +249,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
     <>
       <div
         className="wa-bar wa-pdf-tools"
+        data-pane-drag
         onMouseDown={(e) => {
           const sel = window.getSelection();
           if (
@@ -394,6 +435,7 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
         {layout && (
           <div
             className="wa-stack"
+            aria-busy={!currentBuild}
             style={{
               width: "calc(" + pageWidth + "px * var(--pdf-pinch, 1))",
               height: "calc(" + height + "px * var(--pdf-pinch, 1))",
@@ -408,17 +450,20 @@ export function WritingPdf({ pdf, storage, focus, locate, report, actions }) {
                 top={layout.tops[i]}
                 height={layout.heights[i]}
                 pageWidth={pageWidth}
+                rasterWidth={rasterWidth}
                 rotate={rotate}
                 onSize={onSize}
                 change={change}
                 report={report}
-                locate={locate}
+                locate={currentBuild ? locate : undefined}
                 onMenu={(e, reveal) => crop.menu(e, [
-                  {label:tr("Reveal in TeX", "定位到 TeX 源码"),run:reveal},
+                  ...(currentBuild ? [{label:tr("Reveal in TeX", "定位到 TeX 源码"),run:reveal}] : []),
                   {label:tr("Fit width", "适合页宽"),run:()=>Z(1)},
+                  ...pageCopyActions(filename, i+1),
                 ], quote => {Q(quote); F(true);})}
                 pinching={pinching}
                 located={located}
+                sample={sample}
                 mark={mark?.page === i + 1 ? mark : null}
               />
             ))}
@@ -436,6 +481,7 @@ function WritingSheet({
   top,
   height,
   pageWidth,
+  rasterWidth,
   rotate,
   onSize,
   change,
@@ -444,6 +490,7 @@ function WritingSheet({
   onMenu,
   pinching,
   located,
+  sample,
   mark,
 }) {
   const sheet = useRef<HTMLDivElement>(null),
@@ -475,17 +522,16 @@ function WritingSheet({
       const base = p.getViewport({ scale: 1 });
       onSize(page, base.height / base.width);
       const rotation = (p.rotate + rotate) % 360;
-      const scale = pageWidth / p.getViewport({ scale: 1, rotation }).width;
+      const scale = rasterWidth / p.getViewport({ scale: 1, rotation }).width;
       const view = p.getViewport({ scale, rotation });
       // Keep the current sheet in place while dragging a divider. Cancelled
       // renders must never clear the live canvas or publish stale link bounds.
       const ratio = pdfPixelRatio(view);
-      const frame = pdfFrame(
-        canvas.current,
+      let frame = pdfFrame(
         Math.ceil(view.width * ratio),
         Math.ceil(view.height * ratio),
       );
-      if (frame !== canvas.current) scratch = frame;
+      scratch = frame;
       const top = p.view[3];
       task = p.render({
         canvas: frame,
@@ -507,8 +553,11 @@ function WritingSheet({
       });
       const [, annotations] = await Promise.all([
         task.promise.then(() => {
-          if (dead || painted.current || frame !== canvas.current || mark)
-            return;
+          const surface = canvas.current;
+          if (dead || painted.current || !surface || mark) return;
+          publishPdfFrame(surface, frame);
+          frame = surface;
+          scratch = undefined;
           frame.style.width = view.width + "px";
           frame.style.height = view.height + "px";
           showFirst(view);
@@ -550,7 +599,7 @@ function WritingSheet({
       task?.cancel();
       glyphStream.abort();
     };
-  }, [doc, page, pageWidth, rotate, onSize]);
+  }, [doc, page, rasterWidth, rotate, onSize]);
   const sourcePage = layout?.sourcePage;
   useEffect(
     () => () => {
@@ -602,24 +651,19 @@ function WritingSheet({
       el.scrollLeft += rect.left - viewport.left + x - el.clientWidth / 2;
       el.scrollTop += rect.top - viewport.top + y - el.clientHeight / 2;
       located.current = mark;
+      // Centring near a page boundary can leave the preceding sheet at
+      // the viewport's sampling point. Keep the actual destination selected.
+      sample(page);
     }
   }, [layout, mark]);
   function revealAt(clientX: number, clientY: number) {
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-    const hint =
-      range &&
-      !range.collapsed &&
-      range.startContainer instanceof Text &&
-      layer.current.contains(range.startContainer)
-        ? textHint(range.startContainer.data, range.startOffset)
-        : undefined;
+    const hint = pdfHint(layer.current, clientX, clientY);
     const rect = canvas.current.getBoundingClientRect(),
       [x, y] = layout.view.convertToPdfPoint(
         ((clientX - rect.left) * layout.view.width) / rect.width,
         ((clientY - rect.top) * layout.view.height) / rect.height,
       );
-    return () => locate({ x, y: layout.top - y, page }, hint);
+    return () => locate?.({ x, y: layout.top - y, page }, hint);
   }
   return (
     <div
@@ -627,7 +671,7 @@ function WritingSheet({
       className="wa-sheet"
       data-pdf-sheet=""
       data-page={page}
-      aria-busy={!layout}
+      aria-busy={layout?.doc !== doc}
       style={{
         top: "calc(" + top + "px * var(--pdf-pinch, 1))",
         height: "calc(" + height + "px * var(--pdf-pinch, 1))",
@@ -684,7 +728,7 @@ function WritingSheet({
             "PDF 文字 · 双击定位源码",
           )}
         />
-        {links.map((a) => (
+        {layout?.doc === doc && links.map((a) => (
           <a
             key={a.id}
             draggable={false}

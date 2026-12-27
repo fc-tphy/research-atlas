@@ -20,10 +20,19 @@ import {
 
 export type Row = Record<string, any>;
 export let token = "";
+const viewParams = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+export const taskView = viewParams.get("atlasView") || "";
+export const taskProject = taskView && viewParams.get("atlasProject");
 export function auth(t: string) {
   token = t;
 }
 export async function api(path: string, method = "GET", body?: any, signal?: AbortSignal, onHeaders?: (headers: Headers) => void) {
+  // Automation has its own tabs and active document, even if the user changes
+  // projects during a tool call. Domain writes still go to the same library.
+  if (taskView) {
+    if (path === "literature/reader") path += "?private_view=" + encodeURIComponent(taskView);
+    if (method === "PATCH" && path.startsWith("workspaces/")) return {};
+  }
   const r = await fetch("/api/v1/" + path, {
     method,
     signal,
@@ -289,6 +298,13 @@ export function Title({ title, sub, action }: any) {
     </header>
   );
 }
+export const fileSize = (bytes: number) =>
+  bytes < 1024
+    ? bytes + " B"
+    : bytes < 1048576
+      ? (bytes / 1024).toFixed(1) + " KiB"
+      : (bytes / 1048576).toFixed(1) + " MiB";
+
 export function asBase64(f: File) {
   return new Promise<string>((resolve, reject) => {
     const r = new FileReader();

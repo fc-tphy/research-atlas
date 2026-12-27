@@ -106,7 +106,9 @@ export function visibleOffset(area: HTMLElement, box: Box) {
     size: number,
     offset: number,
     length: number,
-  ) => Math.min(start, Math.max(offset, start + size - length));
+  ) => size > length
+    ? Math.max(start, Math.min(offset, start + size - length))
+    : Math.min(start, Math.max(offset, start + size - length));
   return {
     left: nearest(box.left, box.width, area.scrollLeft, area.clientWidth),
     top: nearest(box.top, box.height, area.scrollTop, area.clientHeight),

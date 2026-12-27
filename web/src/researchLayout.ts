@@ -62,18 +62,19 @@ const initial: Layout = {
   job: "",
 };
 const uid = () => crypto.randomUUID();
-const validPath = (p: unknown): p is string =>
-  typeof p === "string" &&
-  !!p &&
-  (!p.startsWith(":") ||
-    p.startsWith(paperPrefix) ||
-    p.startsWith(folderPrefix));
-
 export function readLayout(
   key: string,
   legacy?: string,
   storage = localStorage,
+  extraPrefix?: string,
 ): Layout {
+  const validPath = (p: unknown): p is string =>
+    typeof p === "string" &&
+    !!p &&
+    (!p.startsWith(":") ||
+      p.startsWith(paperPrefix) ||
+      p.startsWith(folderPrefix) ||
+      (!!extraPrefix && p.startsWith(extraPrefix) && p.length > extraPrefix.length));
   try {
     const saved = JSON.parse(
       storage.getItem(key) || (legacy && storage.getItem(legacy)) || "null",

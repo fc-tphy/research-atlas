@@ -1374,6 +1374,14 @@ summary {
   width: max-content;
   min-width: 100%;
 }
+/* Include the equation number in the horizontal scroll area. Absolute
+   positioning would overlay the last terms in a narrow chat panel. */
+:root .katex-display > .katex > .katex-html > .tag {
+  position: static;
+  margin-inline-start: 1em;
+}
+.cx-user .katex { white-space: normal; }
+.cx-user .katex-display > .katex { white-space: nowrap; }
 
 .language-control {
   display: inline-flex;

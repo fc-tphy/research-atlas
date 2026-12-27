@@ -8,6 +8,15 @@
 .atlas-splits .split-handle { position:relative; z-index:1; -webkit-app-region:no-drag; flex:0 0 6px; touch-action:none; user-select:none; outline:0; background:var(--surface); }
 .atlas-splits.atlas-splits[data-axis=mixed] { display:block; position:relative; }
 .atlas-splits[data-axis=mixed] > :is(.split-track, .split-handle) { position:absolute; }
+/* Scrolling a stack of small panes must not take its full-height neighbor's
+   toolbar out of reach. Keep the track intact for the split geometry. */
+.atlas-splits[data-axis=mixed] > .split-track:is([data-fit-x],[data-fit-y]) { overflow:clip; }
+.atlas-splits[data-axis=mixed] > .split-track[data-fit-y] > :is(.rs-pane,.reader-pane) {
+  position:sticky; top:0; height:var(--split-view-height); align-self:flex-start;
+}
+.atlas-splits[data-axis=mixed] > .split-track[data-fit-x] > :is(.rs-pane,.reader-pane) {
+  position:sticky; left:0; flex:none; width:var(--split-view-width);
+}
 .atlas-splits > .split-handle[aria-orientation=vertical] { cursor:col-resize; }
 .atlas-splits > .split-handle[aria-orientation=horizontal] { cursor:row-resize; }
 .split-handle::before { content:""; position:absolute; background:var(--line); }

@@ -57,7 +57,7 @@ import { stored, remember } from "./workspaceUI";
 export const papers = {
   original: { label: "原纸", background: "#ffffff", ink: "#000000" },
   sepia: { label: "暖纸", background: "#f1e5cd", ink: "#332b23" },
-  sage: { label: "鼠尾草", background: "#dce8de", ink: "#20342a" },
+  sage: { label: "鼠尾草", background: "#dce8de", ink: "#202220" },
   night: { label: "夜读", background: "#24282e", ink: "#f1f3f5" },
 } as const;
 export type Paper = keyof typeof papers;
@@ -65,6 +65,21 @@ export type Paper = keyof typeof papers;
 // Recolour near-neutral paper and ink while keeping colour-coded plots readable.
 // Filtering only the display canvas preserves original pixels for evidence captures.
 type PaperColors = { ink: string; background: string };
+
+// Map luminance to the paper palette, keeping the original chroma (RGB - Y).
+// One linear sample per pixel also works while a zoomed canvas is between
+// raster sizes. A difference mask amplifies slight RGB/edge discrepancies.
+function lightPaperMatrix({ ink, background }: PaperColors) {
+  const luma = [0.2126, 0.7152, 0.0722];
+  const rows = [1, 3, 5].map((offset, i) => {
+    const low = parseInt(ink.slice(offset, offset + 2), 16) / 255;
+    const high = parseInt(background.slice(offset, offset + 2), 16) / 255;
+    const weights = luma.map((w, j) => (i === j ? 1 : 0) + w * (high - low - 1));
+    return [...weights, 0, low].join(" ");
+  });
+  return [...rows, "0 0 0 1 0"].join(" ");
+}
+
 function PaperFilter({
   id,
   paper,
@@ -77,7 +92,7 @@ function PaperFilter({
   const { ink, background } = colors;
   const night = paper === "night";
   const channel = (i: number) =>
-    (night ? [background, ink] : [ink, background])
+    [background, ink]
       .map((c) => parseInt(c.slice(i, i + 2), 16) / 255)
       .join(" ");
   return (
@@ -105,27 +120,7 @@ function PaperFilter({
               </feComponentTransfer>
             </>
           ) : (
-            <>
-              <feColorMatrix
-                in="SourceGraphic"
-                type="saturate"
-                values="0"
-                result="gray"
-              />
-              <feComponentTransfer in="gray" result="tinted">
-                <feFuncR type="table" tableValues={channel(1)} />
-                <feFuncG type="table" tableValues={channel(3)} />
-                <feFuncB type="table" tableValues={channel(5)} />
-              </feComponentTransfer>
-              <feBlend in="SourceGraphic" in2="gray" mode="difference" />
-              <feColorMatrix
-                type="matrix"
-                values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  5 5 5 0 0"
-                result="chroma"
-              />
-              <feComposite in="SourceGraphic" in2="chroma" operator="in" />
-              <feComposite in2="tinted" operator="over" />
-            </>
+            <feColorMatrix type="matrix" values={lightPaperMatrix(colors)} />
           )}
         </filter>
       </defs>
@@ -449,9 +444,16 @@ export function AppearanceProvider({
   const paperChoice = trial ? "auto" : view.pdf_paper;
   const paper = paperChoice === "auto" ? modes[mode].paper : paperChoice;
   const customPaper = !!design && paperChoice === "auto";
-  const paperColors = React.useMemo(() => customPaper
-    ? { ink: design.colors.ink, background: design.colors.surface }
-    : papers[paper], [customPaper,design,paper]);
+  const paperColors = React.useMemo(() => {
+    if (!customPaper) return papers[paper];
+    const background = design.colors.surface;
+    // Keep the comfort paper tint, without inheriting a coloured UI text
+    // palette. Explicit per-file ink is still applied in usePdfSurface.
+    const ink = paper === "sage"
+      ? contrastInk(background, papers.sage.ink)
+      : design.colors.ink;
+    return { ink, background };
+  }, [customPaper, design, paper]);
   const art = design && artUrl(design.recipe, undefined, 512, 0);
   const layers = design?.recipe.layers;
   const opacity = layers

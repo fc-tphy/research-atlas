@@ -2,6 +2,10 @@ import { useLayoutEffect, useMemo, useReducer } from "react";
 import { remember, stored } from "./workspaceUI";
 import type { Row } from "./shared";
 
+export function projectPaperKey(library: string, owner: string, slot: string, work: string) {
+  return "atlas-project-paper:" + library + ":" + owner + ":" + slot + ":" + work;
+}
+
 // A trackpad can publish 120 positions per second. Keep the live position
 // synchronous for navigation and chat, but batch the localStorage writes.
 export function usePositionWriter() {

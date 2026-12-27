@@ -847,11 +847,6 @@
     animation: none;
   }
 }
-@media (min-width: 1101px) {
-  .shell.has-assistant:not(.literature-shell) {
-    grid-template-columns: 202px minmax(0, 1fr) clamp(315px, 26vw, 420px);
-  }
-}
 
 .cx-shared-file,
 .cx-shared-file button {
@@ -929,6 +924,15 @@
   border: 1px solid var(--cx-line);
   font-size: 12px;
 }
+.codex-panel .cx-open-result {
+  display: flex;
+  max-width: 100%;
+  gap: 6px;
+  align-items: center;
+  border-radius: 6px;
+}
+.cx-open-result svg { flex: none }
+.cx-open-result span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .codex-panel .cx-original {
   color: var(--cx-text);
   border: 1px solid var(--cx-line);

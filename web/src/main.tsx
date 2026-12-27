@@ -63,6 +63,7 @@ import {
   Title,
   types,
   useLoad,
+  taskProject, taskView,
 } from "./shared";
 import { Graph } from "./Graph";
 import { Comparison, Equation, Outcome } from "./ResearchTools";
@@ -634,7 +635,7 @@ function App() {
             true,
           );
           if (!valid) return;
-          if (!b.sample && !b.preferences.onboarded) M("setup");
+          if (!taskView && !b.sample && !b.preferences.onboarded) M("setup");
         }
         A(b);
       })
@@ -729,7 +730,12 @@ function App() {
     if (epoch !== navigation.current) return;
     const fresh = types[next] && (!state || state[next]?.root || state[next]?.object);
     const [destination, readerState] = await Promise.all([
-      fresh ? api("workspaces/" + next) : null,
+      initial && taskView && next !== "literature"
+        ? taskProject
+          ? api("objects/" + encodeURIComponent(taskProject)).then((o) =>
+              ({ state: {root: o.id, object: o.id}, root: o, object: o }))
+          : {state: {}, root: null, object: null}
+        : fresh ? api("workspaces/" + next) : null,
       next === "literature" ? api("literature/reader").catch(() => null) : null,
     ]);
     if (epoch !== navigation.current) return;
@@ -753,7 +759,7 @@ function App() {
       if (object && (next !== "literature" || object.kind !== "work"))
         ui.restoreDocument(object, next, libraryKey);
       setAssistantDrawer(false);
-      if (st) S(workspaceAssistant(next, st));
+      if (st) S(!taskView && workspaceAssistant(next, st));
       return true;
     }, incoming?.opening);
   }
@@ -820,7 +826,9 @@ function App() {
     displayPage(next);
     R(r);
     O(o);
-    F(at || null);
+    // Two deliberate opens of the same work are distinct, even without a page.
+    // Data refreshes keep the previous request identity.
+    F(o.kind === "work" ? { ...at } : at || null);
     Q({});
     M((active) => active === "explore-capture" ? active : "");
     await api("workspaces/" + next, "PATCH", {
@@ -1190,7 +1198,7 @@ function App() {
           </React.Suspense>}
         </main>
         {page === "literature" && !literatureDesk && <DetailsToggle />}
-        {work && !literatureDesk && (
+        {work && !literatureDesk && !taskView && (
           <div
             id="module-assistant"
             className="module-assistant"

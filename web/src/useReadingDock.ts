@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { replaceSplit, restoreSplits, type SplitTree } from "./paneSplits";
+import { captureSplits, replaceSplit, restoreSplits, type SplitTree, type Axis } from "./paneSplits";
 import { leafOrder, withoutPane } from "./tabDock";
-import { useTabDrag } from "./useTabDrag";
+import { useTabDrag, workspaceSelector } from "./useTabDrag";
 import { stored, remember } from "./workspaceUI";
 import { t } from "./locale";
 import type { Row } from "./shared";
@@ -36,7 +36,7 @@ export function useReadingDock(
   dragging: (id: string) => void,
   submit: (input: Row) => Promise<Row>,
   act: (run: () => Promise<unknown>) => void,
-  strip: Pick<Parameters<typeof useTabDrag>[0], "reorder" | "moveGroup">,
+  strip: Pick<Parameters<typeof useTabDrag>[0], "reorder" | "moveGroup" | "stripRef">,
   position: (id: string, pane: string) => Row,
 ) {
   const key = storage + ":reader-splits";
@@ -56,6 +56,7 @@ export function useReadingDock(
 
   const ordered = tree ? leafOrder(tree) : ids;
   const grab = useTabDrag({
+    stripRef: strip.stripRef,
     tabs,
     tree,
     active: layout.activePane,
@@ -110,6 +111,20 @@ export function useReadingDock(
   }
   return {
     grab,
+    splitAt(origin: HTMLElement, tab: string, axis: Axis, before: boolean) {
+      const pane = layout.activePane;
+      const root = origin.closest<HTMLElement>(workspaceSelector);
+      if (!ids.includes(pane) || !root) return;
+      const base = tree ?? captureSplits(root, ids);
+      const from = layout[pane] === tab ? pane : ids.find(id => layout[id] === tab);
+      act(async () => {
+        const state = await submit({op:"split",tab,position:from ? position(tab,from) : undefined});
+        const added = state.layout.activePane;
+        if (added && !ids.includes(added)) setSaved(replaceSplit(base,pane,{
+          axis,ratio:0.5,first:before ? added : pane,second:before ? pane : added,
+        }));
+      });
+    },
     groupLayout,
     ordered,
     custom: tree

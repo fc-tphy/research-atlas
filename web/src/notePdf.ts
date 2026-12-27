@@ -13,7 +13,7 @@ export function notePdf(
       stop = () => {},
       release = () => {};
     async function load() {
-      const { acquireSourceFile } = await import("./pdfDocument");
+      const { acquireSourceFile, pdfFrame } = await import("./pdfDocument");
       if (disposed) return;
       const source = acquireSourceFile(url);
       release = source.release;
@@ -46,9 +46,7 @@ export function notePdf(
         if (width === previous) return;
         previous = width;
         render?.cancel();
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = Math.max(1, Math.round(h * scale));
+        const canvas = pdfFrame(width, Math.max(1, Math.round(h * scale)));
         const task = (render = page.render({
           canvas,
           viewport: page.getViewport({ scale }),

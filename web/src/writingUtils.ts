@@ -15,10 +15,7 @@ export const parent = (n: string) => n?.split("/").slice(0, -1).join("/") || "";
 export const join = (dir: string, n: string) => (dir ? dir + "/" + n : n);
 export const pathFor = (s, rid) =>
   Object.keys(s.files).find((n) => s.files[n].id === rid);
-export const toPoint = (text: string, index: number) =>
-  Array.from(text.slice(0, index)).length;
-export const toUnit = (text: string, index: number) =>
-  Array.from(text).slice(0, index).join("").length;
+export { toPoint, toUnit } from "./textOffsets";
 export const fileData = (file: File) =>
   new Promise<string>((resolve, reject) => {
     let r = new FileReader();

@@ -116,7 +116,7 @@
 .ex-tools,
 .ex-choices,
 .ex-folder,
-.ex-pad footer {
+.ex-pad > footer {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -132,7 +132,7 @@
   background: color-mix(in srgb, var(--surface-hover) 45%, var(--surface));
 }
 .ex-foot,
-.ex-pad footer {
+.ex-pad > footer {
   flex: 0 0 30px;
   gap: 3px;
   border-top: 1px solid var(--line);
@@ -316,7 +316,7 @@
   margin-inline: auto;
   padding-inline: clamp(16px, 5cqw, 56px);
 }
-.ex-editor > div,
+.ex-editor > div:not(.ex-selected-text),
 .ex-editor .cm-editor {
   height: 100%;
   min-height: 0;
@@ -510,12 +510,14 @@
 }
 .ex-menu {
   position: fixed;
+  width: max-content;
   z-index: 1100;
   padding: 5px;
   display: flex;
   flex-direction: column;
-  min-width: 205px;
+  min-width: min(205px, calc(100vw - 16px));
 }
+.ex-menu button:focus-visible { background: var(--mint); outline-offset: -2px; }
 .ex-menu button {
   gap: 10px;
   padding: 6px 12px;
@@ -840,8 +842,7 @@
   height: 25px;
   font: 550 13px/1.35 var(--body);
 }
-.ex-padhead .ex-title span,
-.ex-cites .ex-source-shortcut span {
+.ex-padhead .ex-title span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -855,14 +856,6 @@
   gap: 1px;
 }
 .ex-padhead .ex-cites { margin-inline-start: 5px; }
-.ex-cites button.ex-source-shortcut {
-  height: 25px;
-  max-width: min(24cqw, 260px);
-  gap: 4px;
-  padding: 0 5px;
-  color: var(--green);
-  font-size: 12px;
-}
 .ex-padhead .ex-icon { min-width: 25px; height: 25px; font-size: 12px; padding: 0 5px; }
 .ex-padhead .ex-icon:hover { color: var(--green); }
 .ex-padhead .ex-format-toggle { display: none; }
@@ -885,28 +878,56 @@
 .ex-note-list.atlas-nearby > button { width: 100%; display: flex; align-items: center; padding: 7px 9px; gap: 7px; }
 .ex-note-list.atlas-nearby > button svg { flex: none; }
 .ex-note-list.atlas-nearby [aria-checked=true] { color: var(--green); background: var(--mint); }
-.ex-companion .ex-strip { flex-basis: 33px; }
-.ex-desk .ex-companion-choice { font-size: 12px; font-weight: 550; color: var(--soft); }
 .ex-tree [data-kind=linked] { border-top: 1px solid var(--line); margin-top: 5px; padding-block-start: 4px; }
 .ex-sidebar .ex-tree .ex-tree-root {gap:0;}
 .ex-sidebar .ex-tree .ex-tree-root > button[data-disclosure] {min-width:17px;}
 .ex-sidebar .ex-tree .ex-tree-root > button[data-tree-name] {padding-inline:1px;}
 .ex-tree [data-kind=attachments] [data-tree-name] { font-weight: 500; }
-.ex-padhead .ex-companion-choice { flex: none; gap: 0; padding: 0 3px; height: 25px; }
-@container xp-note (max-width: 405px) {
-  .ex-padhead .ex-icon[data-new-companion] { display: none; }
+/* Keep browsing and writing in one row. Popovers never resize the document. */
+.ex-menu .ex-note-more { display: contents; }
+.ex-desk .ex-style {
+  height: 25px; padding: 0 3px; border: 0; border-radius: 4px;
+  color: var(--soft); background-color: transparent; font-size: 12px;
+  width: 47px; cursor: pointer;
 }
-@container xp-note (max-width: 740px) {
-  .ex-small .ex-padhead .ex-choices span { display: none; }
-  .ex-small .ex-padhead .ex-format-toggle { display: inline-flex; }
-  .ex-small .ex-padhead .ex-line > .ex-format-tools { display: none; }
+.ex-desk .ex-style:hover { background-color: var(--surface-hover); }
+.ex-padhead .ex-source-picker { color: var(--green); gap: 4px; }
+.ex-source-picker b { font-weight: 550; font-variant-numeric: tabular-nums; }
+.ex-visit { display: flex; align-items: center; }
+.ex-visit .ex-icon { min-width: 21px; padding-inline: 3px; }
+.ex-link-index.atlas-nearby {
+  width: min(350px, calc(100vw - 16px)); font-size: 13px;
+  color: var(--ink); background: var(--surface);
 }
-@container xp-note (max-width: 465px) {
-  .ex-small .ex-padhead .ex-source-shortcut span, .ex-small .ex-padhead .ex-title svg { display: none; }
-  .ex-small .ex-padhead .ex-icon { min-width: 22px; padding-inline: 3px; }
+.ex-link-index > :is(header, footer) {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 7px; min-height: 30px; gap: 3px;
 }
-@container xp-note (max-width: 615px) {
-  .ex-padhead .ex-choices span, .ex-padhead .ex-link-label { display: none; }
+.ex-link-index header strong { padding-inline-start: 6px; font-weight: 600; }
+.ex-link-index footer { border-top: 1px solid var(--line); flex-wrap: wrap; }
+.ex-link-index footer button { font-size: 12px; color: var(--soft); }
+.ex-link-index footer button:first-child { color: var(--green); }
+.ex-index-list { max-height: min(45vh, 390px); overflow-y: auto; padding: 0 5px 4px; }
+.ex-index-list section { padding: 2px 0; }
+.ex-index-list section + section { border-top: 1px solid var(--line); }
+.ex-link-index .ex-index-entry { width: 100%; font-weight: 500; line-height: 1.6; }
+.ex-index-entry span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-link-index [aria-current=true] { background: var(--mint); color: var(--green); }
+.ex-index-entry small { color: var(--soft); font-variant-numeric: tabular-nums; }
+.ex-index-locations { display: flex; gap: 3px; flex-wrap: wrap; padding: 3px 6px 3px 23px; }
+.ex-link-index .ex-index-locations button {
+  padding: 2px 5px; font-size: 12px; color: var(--green); max-width: 100%;
+  overflow-wrap: anywhere; background: color-mix(in srgb,var(--mint) 48%, transparent);
+}
+.ex-editor { position: relative; }
+.ex-selected-text {
+  display: flex; align-items: center; gap: 1px; position: absolute; z-index: 5;
+  background: var(--surface); border: 1px solid var(--line); padding: 3px;
+  border-radius: 8px; box-shadow: 0 3px 14px #0002;
+}
+.ex-selected-text .ex-icon { height: 28px; width: 31px; justify-content: center; }
+.ex-pad :is(.ex-highlight, mark) {
+  color: inherit; background: color-mix(in srgb, #edbc26 30%, transparent); border-radius: 2px;
 }
 @container xp-note (max-width: 510px) {
   .ex-pad .ex-editor.edit .cm-content, .ex-pad .ex-preview { font-size: 14px; }
@@ -916,13 +937,13 @@
 @container xp-note (max-width: 380px) {
   .ex-padhead { padding-inline: 4px; }
   .ex-padhead :is(.ex-cites, .ex-choices) { margin-inline-start: 0; }
-  .ex-padhead .ex-source-shortcut span { display: none; }
+  .ex-padhead .ex-source-picker :is(span, svg:last-child) { display: none; }
   .ex-padhead .ex-title svg { display: none; }
 }
 @container xp-note (max-width: 305px) {
   .ex-padhead .ex-icon { min-width: 22px; padding-inline: 3px; }
   .ex-padhead > .ex-line { gap: 1px; overflow-x: auto; scrollbar-width: none; }
-  .ex-padhead .ex-title { min-width: 38px; }
+  .ex-padhead .ex-title { min-width: 24px; }
 }
 
 /* Project images and cited PDF regions stay bounded in small note panes. */
@@ -991,14 +1012,4 @@
 
 
 .ex-desk .ex-layout { flex:1; height:auto; }
-
-
-.ex-reading-panes { flex: 1 1 0; }
-.ex-desk .ex-side.ex-companion {
-  position: relative;
-  inset: auto;
-  flex: 1 1 0;
-  border-left: 0;
-  z-index: auto;
-}
 

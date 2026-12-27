@@ -75,6 +75,11 @@ function decorations(state: EditorState) {
       }
     },
   });
+  for (const match of text.matchAll(/==[^=\n]+?==/g)) {
+    const from = match.index!;
+    if (!tree.resolveInner(from, 1).type.is("Paragraph")) continue;
+    items.push(Decoration.mark({ class: "ex-highlight" }).range(from, from + match[0].length));
+  }
   const pattern =
     /^(#{1,6})[ \t]+|(?<!\\)(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$(?![\s$])([^$\n]+?)\$)/gm;
   for (const match of text.matchAll(pattern)) {
