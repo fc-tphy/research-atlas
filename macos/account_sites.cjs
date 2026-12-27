@@ -5,6 +5,7 @@ const {interact} = require('./site_controls.cjs')
 const controls = new Set(['click','fill','append','select','hover','press','scroll','drag','canvas','upload','download'])
 const {join, basename} = require('node:path')
 const {createHash, randomUUID} = require('node:crypto')
+const pages = new WeakMap()
 
 function address(raw) {
   try {
@@ -14,6 +15,14 @@ function address(raw) {
         /\.(?:localhost|local|internal)$/i.test(u.hostname)) return null
     return u
   } catch { return null }
+}
+
+function sameSiteLink(origin, raw, postBody) {
+  const next = address(raw)
+  if (postBody || next?.origin !== origin ||
+      /(?:^|\/)(?:log[-_]?in|sign[-_]?(?:in|up)|oauth2?|authorize|sessions?|password|two[-_]?factor|otp|mfa|verification|tokens?|security|billing|payment|auth|account\/settings)(?:\/|$)/i.test(next.pathname) ||
+      /[?&#](?:code|state|access_token|id_token|token|secret)=/i.test(next.search+next.hash)) return null
+  return next.href
 }
 
 // loadURL resolves at did-finish-load. Chromium can still report a loading
@@ -27,7 +36,7 @@ async function readyPage(wc, url) {
       expired = true
       if (!wc.isDestroyed()) wc.stop()
     }, 30000)
-    try { await wc.loadURL(url) } finally { clearTimeout(timer) }
+    try { await pages.get(wc).load(url) } finally { clearTimeout(timer) }
     if (expired) return false
   }
   if (wc.isDestroyed() || !wc.isLoadingMainFrame()) return !wc.isDestroyed()
@@ -41,7 +50,7 @@ async function readyPage(wc, url) {
       resolve(ok)
     }
     const closed = ()=>finish(false)
-    const failed = (_event, _code, _description, _url, main)=>{ if (main) finish(false) }
+    const failed = (_event, code, _description, _url, main)=>{ if (main && code !== -3) finish(false) }
     const check = ()=>{
       if (wc.isDestroyed()) closed()
       else if (!wc.isLoadingMainFrame()) finish(true)
@@ -250,8 +259,8 @@ async function downloadBatch(state, o, dialog, t) {
   }
   let dest = o.destination
   if (!dest) {
-    const chosen = await dialog.showOpenDialog(win,{title:t('Save downloads to','选择下载文件夹'),
-      properties:['openDirectory','createDirectory']})
+    const options = {title:t('Save downloads to','选择下载文件夹'),properties:['openDirectory','createDirectory']}
+    const chosen = await (directFromBlank ? dialog.showOpenDialog(options) : dialog.showOpenDialog(win,options))
     if (chosen.canceled || !chosen.filePaths?.length || !valid()) return {status:'cancelled',saved:[]}
     dest = directoryInfo(fs.realpathSync(chosen.filePaths[0]))
   }
@@ -347,7 +356,7 @@ async function downloadBatch(state, o, dialog, t) {
   return {status:'ok', saved}
 }
 
-function create({electron, profile, library, secure, t, progress=()=>{}}) {
+function create({electron, profile, library, secure, t, progress=()=>{}, showHint=()=>{}}) {
   if (!/^[a-f0-9]{64}$/.test(library)) throw Error('Invalid library')
   const {BrowserWindow, session, safeStorage} = electron
   const sessions = new WeakSet()
@@ -402,50 +411,174 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
       })
     }
     ses.on('will-download',(event,item,wc)=>{
-      if (!state.acceptDownload || state.manual || wc !== state.win?.webContents) return event.preventDefault()
+      if (!state.acceptDownload || state.manual || wc !== state.win?.webContents) {
+        event.preventDefault()
+        pages.get(wc)?.notice(t('Request this download in Atlas chat.','请在 Atlas 对话中发起此下载。'))
+        return
+      }
       state.acceptDownload(event,item)
     })
     ses.webRequest.onBeforeRequest((d, done)=>{
-      const url = address(d.url)
+      // Real-time editors use secure sockets. Only a socket handshake may
+      // use wss, and its host must pass the same checks as HTTPS resources.
+      const url = address(d.resourceType==='webSocket' ? d.url.replace(/^wss:/i,'https:') : d.url)
       // A human sign-in can visit an identity provider. AI navigation stays
       // at the approved origin, including redirects and new windows.
       const localResource = (state.acceptDownload && d.url.startsWith('blob:'+state.origin+'/')) || d.resourceType!=='mainFrame' && /^(?:data:|blob:)/.test(d.url)
       const offsite = d.resourceType==='mainFrame' && !state.manual && url && url.origin!==state.origin && !(state.acceptDownload && downloadOrigin(state.origin, d.url))
       // Only keep the origin. A redirect URL can contain a sign-in code.
-      if (offsite) state.blocked = url.origin
+      if (offsite) {
+        state.blocked = url.origin
+        pages.get(state.win?.webContents)?.blocked()
+      }
       done({cancel: !localResource && (!url || offsite)})
     })
     return state
   }
+  function watchWebsite(state, win) {
+    const wc = win.webContents
+    const active = ()=>state.win===win && !win.isDestroyed() && !wc.isDestroyed()
+    let revealTimer, noticeTimer, hint='', hasPage=false, attempt=0, pendingURL=''
+    let origin=state.origin
+    const loading = ()=>t('Loading website…','正在加载网页…')
+    const status = (text='', center=false)=>{
+      if (!active()) return
+      clearTimeout(noticeTimer)
+      noticeTimer=null
+      win.setTitle(origin + '  ·  ' + (text || 'Research Atlas'))
+      const next = center ? text : ''
+      if (next!==hint) showHint(win,hint=next)
+    }
+    const notice = text=>{
+      if (!active() || state.failed) return
+      status(text,!hasPage)
+      noticeTimer=setTimeout(()=>status(),4000)
+      noticeTimer.unref()
+    }
+    const blocked = ()=>notice(t('Link blocked. Check website permissions.','链接已拦截，请检查网站权限。'))
+    // Avoid showing an empty surface before the first paint. Slow pages still
+    // get a visible, cancellable window, without stealing focus from chat.
+    const reveal = ()=>{
+      if (!revealTimer) return
+      clearTimeout(revealTimer)
+      revealTimer=null
+      if (active() && !win.isVisible()) win.showInactive()
+    }
+    const showSoon = ()=>{
+      if (win.isVisible() || revealTimer) return
+      revealTimer = setTimeout(reveal,350)
+    }
+    const failed = (crashed=false)=>{
+      if (!active()) return
+      state.failed=true
+      const message = state.blocked ? t('Redirect blocked. Check website permissions.','跳转已拦截，请检查网站权限。')
+        : crashed ? t('Page stopped working. Click ↻ to reload.','网页已停止运行，点击右上角 ↻ 重新加载。')
+        : t('Page failed to load. Click ↻ to try again.','网页加载失败，点击右上角 ↻ 重试。')
+      status(message,crashed || !hasPage || !state.blocked)
+      reveal()
+    }
+    const load = async url=>{
+      const id=++attempt
+      pendingURL=url
+      state.blocked=''
+      status(loading(),!hasPage || state.failed)
+      try {
+        await wc.loadURL(url)
+      } catch (err) {
+        // A replacement navigation or a download cancels the previous load.
+        if (id===attempt && active()) {
+          if (err.code!=='ERR_ABORTED') failed()
+          else if (!wc.isLoadingMainFrame()) {
+            if (!hasPage || state.failed) failed()
+            else {
+              pendingURL=''
+              if (!state.blocked && !noticeTimer) status()
+            }
+          }
+        }
+        throw err
+      } finally {
+        if (id===attempt && active() && !wc.isLoadingMainFrame()) reveal()
+      }
+    }
+    const reload = ()=>{
+      if (!active()) return
+      if (state.busy) return notice(t('Wait for the current action to finish.','请等待当前操作完成。'))
+      // Only make a fresh GET. Never repeat an upload, form POST or tool call.
+      const target=address(pendingURL || wc.getURL()) || address(state.origin+'/')
+      if (!state.manual && target.origin!==state.origin) return blocked()
+      load(target.href).catch(()=>{})
+    }
+    pages.set(wc,{load,reload,showSoon,blocked,notice})
+    win.once('ready-to-show',reveal)
+    win.once('closed',()=>{
+      clearTimeout(revealTimer)
+      clearTimeout(noticeTimer)
+      pages.delete(wc)
+      if (win===state.win) state.win=null
+    })
+    wc.on('did-start-loading',()=>{
+      if (active() && wc.isLoadingMainFrame()) status(loading(),!hasPage || state.failed)
+    })
+    wc.on('did-navigate',(_,url,code)=>{
+      if (!active() || code<0) return
+      pendingURL=''
+      state.blocked=''
+      state.http=code
+      state.failed=false
+      origin=address(url)?.origin || state.origin
+      if (hasPage) status()
+    })
+    // A link to a fragment does not produce another dom-ready event.
+    wc.on('did-navigate-in-page',(_,url,main)=>{
+      if (!main || !active() || state.failed || !hasPage || !pendingURL) return
+      pendingURL=''
+      status()
+    })
+    wc.on('dom-ready',()=>{
+      if (!active() || state.failed) return
+      hasPage=true
+      status()
+    })
+    wc.on('did-fail-load',(_,code,_message,_url,main)=>{
+      if (main && code!==-3) failed()
+    })
+    wc.on('render-process-gone',()=>failed(true))
+    win.on('unresponsive',()=>status(t('Page not responding. Click ↻ to reload.','网页暂时无响应，点击 ↻ 重新加载。')))
+    win.on('responsive',()=>{ if (!state.failed) status() })
+  }
   function windowFor(state) {
     if (state.win && !state.win.isDestroyed()) return state.win
     const win = new BrowserWindow({
-      title:state.origin, width:1000, height:780, minWidth:480, minHeight:380, show:false,
+      title:state.origin, width:1000, height:780, minWidth:480, minHeight:380, show:false, acceptFirstMouse:true,
       webPreferences:{...secure,session:state.ses,devTools:false,disableDialogs:true,webSecurity:true,
         allowRunningInsecureContent:false,contextIsolation:true,sandbox:true,nodeIntegration:false}
     })
     state.win = win
     state.blocked = ''
     state.http = 0
+    state.failed = false
     const wc = win.webContents
-    win.on('closed',()=>{ if (win === state.win) state.win=null })
+    watchWebsite(state,win)
     win.on('page-title-updated',e=>e.preventDefault())
-    wc.on('did-navigate',(_,url,code)=>{
-      state.blocked = ''
-      state.http = code
-      win.setTitle((address(url)?.origin || '') + '  ·  Research Atlas')
-    })
     wc.on('will-attach-webview',e=>e.preventDefault())
-    wc.setWindowOpenHandler(({url,postBody})=>{
-      if (state.manual && address(url)) setImmediate(()=>{ if (!wc.isDestroyed() && state.manual) wc.loadURL(url).catch(()=>{}) })
-      // A normal target=_blank link would otherwise silently disappear. Only
-      // follow one GET during the approved click, in the same account window.
-      else if (state.popup && state.win===win) {
-        const next = address(url)
-        state.popup.href = !state.popup.seen && !postBody && next?.origin===state.origin &&
-          !/(?:^|\/)(?:log[-_]?in|sign[-_]?(?:in|up)|oauth2?|authorize|sessions?|password|two[-_]?factor|otp|mfa|verification|tokens?|security|billing|payment|auth|account\/settings)(?:\/|$)/i.test(next.pathname) &&
-          !/[?&#](?:code|state|access_token|id_token|token|secret)=/i.test(next.search+next.hash) ? next.href : null
+    wc.setWindowOpenHandler(({url,postBody,disposition})=>{
+      if (state.win!==win || wc.isDestroyed()) return {action:'deny'}
+      if (state.popup) {
+        // The approved click has its own single-use navigation and verification.
+        state.popup.href = state.popup.seen ? null : sameSiteLink(state.origin,url,postBody)
         state.popup.seen = true
+      } else {
+        const manual=state.manual, before=wc.getURL()
+        const href=manual && !postBody ? address(url)?.href :
+          !state.busy && !state.failed && address(before)?.origin===state.origin &&
+          ['foreground-tab','background-tab','new-window'].includes(disposition) && sameSiteLink(state.origin,url,postBody)
+        if (!href) pages.get(wc).blocked()
+        else setImmediate(()=>{
+          if (state.win===win && !wc.isDestroyed() && state.manual===manual &&
+              !state.busy && before===wc.getURL() && !wc.isLoadingMainFrame())
+            pages.get(wc).load(href).catch(()=>{})
+        })
       }
       return {action:'deny'}
     })
@@ -482,6 +615,8 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
     if (state.blocked) return {status:'error',verification:'redirect',message:t(
       'Navigation to '+state.blocked+' was blocked. For sign-in, open the original site in Accounts & websites.',
       '已阻止跳转到其他网站 '+state.blocked+'。如需登录，请在「账号与网站」中重新连接原网站。')}
+    if (state.failed) return {status:'error',message:t(
+      'Page unavailable. Reload the website before continuing.', '网页不可用，请重新加载后再继续。')}
     if (state.http === 401) return {status:'error',http:401,loginRequired:true,
       message:t('HTTP 401 · Sign in again in Accounts & websites.', 'HTTP 401 · 请在「账号与网站」中重新登录。')}
     if (state.http === 403) return {status:'error',http:403,message:t(
@@ -522,7 +657,7 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
           }
         })
         // A click/fill approval does not authorize revisiting an arbitrary URL.
-        win.webContents.loadURL(read ? url.href : state.origin + '/').catch(()=>{})
+        pages.get(win.webContents).load(read ? url.href : state.origin + '/').catch(()=>{})
       }
       state.win.show()
       state.win.focus()
@@ -609,13 +744,19 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
       return {error:t('Finish or skip verification in chat first.', '请先在对话中完成或跳过验证。')}
     if (o.op==='login') {
       const manual = state.manual
+      if (o.provider==='site') {
+        const start = address(o.loginUrl ?? state.origin + '/')
+        if (start?.origin !== state.origin) throw Error('Invalid sign-in URL')
+        // Reopening a dismissed window during sign-in must preserve hash routes.
+        if (!manual || !state.loginUrl) state.loginUrl = start.href
+      }
       state.manual = true
       if (!manual) state.win?.destroy()
       const win = windowFor(state)
       const wc = win.webContents
-      if (!manual || !address(wc.getURL())) {
-        const pages = {github:'/login',gitlab:'/users/sign_in',overleaf:'/login'}
-        wc.loadURL(state.origin + (pages[o.provider] || '/')).catch(()=>{})
+      if (!manual || state.failed || !address(wc.getURL())) {
+        const paths = {github:'/login',gitlab:'/users/sign_in',overleaf:'/login'}
+        pages.get(wc).load(state.loginUrl || state.origin + (paths[o.provider] || '/')).catch(()=>{})
       }
       win.show()
       win.focus()
@@ -626,7 +767,7 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
         state.manual = true
         const win = windowFor(state)
         try {
-          if (!await readyPage(win.webContents, state.origin + (o.provider==='overleaf'?'/project':'/')))
+          if (!await readyPage(win.webContents, state.loginUrl || state.origin + (o.provider==='overleaf'?'/project':'/')))
             throw Error('Page unavailable')
         } catch {
           if (!win.isDestroyed()) win.show()
@@ -649,6 +790,7 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
         return {error:t('Finish verification and open a regular page on this site.', '请先完成验证，再进入该网站的普通页面。')}
       }
       await ses.cookies.flushStore()
+      delete state.loginUrl
       state.manual = false
       state.win?.destroy()
       return {}
@@ -666,13 +808,19 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
     state.busy = true
     state.used.add(o.ticket)
     if (state.used.size > 256) state.used.delete(state.used.values().next().value)
+    let downloadWindow
     try {
       if (req.method==='close') return await closeSiteWindow(state)
+      const navigate = req.method==='open' || importing
+      const direct = req.method==='download' && req.urls
+      const existing = state.win && !state.win.isDestroyed()
+      if (!navigate && !existing && !direct)
+        return {error:t('Open a page on the approved website first.', '请先打开已授权网站的页面。')}
       const win = windowFor(state)
       const wc = win.webContents
-      if (!win.isVisible()) win.showInactive()
-      const navigate = req.method==='open' || importing
-      if (navigate) state.blocked = ''
+      if (direct && !existing) downloadWindow=win
+      else if (navigate) pages.get(wc).showSoon()
+      else if (!win.isVisible()) win.showInactive()
       if (!await readyPage(wc, navigate ? url.href : undefined) ||
           state.manual || state.win !== win || wc.isDestroyed() || wc.isLoadingMainFrame())
         return {error:t('Navigation interrupted or still loading. Check the browser window.', '页面跳转中断或仍在加载，请检查浏览器窗口。')}
@@ -726,7 +874,7 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
         if (selected && selected.status!=='ok') return selected
         return await projectResult(state,wc,blockedPage)
       }
-      const current = ()=>!state.manual && state.win===win && !wc.isDestroyed() && address(wc.getURL())?.origin===state.origin
+      const current = ()=>!state.manual && !state.failed && state.win===win && !wc.isDestroyed() && address(wc.getURL())?.origin===state.origin
       const before = wc.getURL()
       const popup = req.method==='click' ? {} : null
       state.popup = popup
@@ -777,9 +925,10 @@ function create({electron, profile, library, secure, t, progress=()=>{}}) {
         await state.win.webContents.executeJavaScriptInIsolatedWorld(9991,[{code:'globalThis.atlasControls?.clear()'}]).catch(()=>{})
       state.transfer = null
       state.busy=false
+      if (downloadWindow && !downloadWindow.isDestroyed()) downloadWindow.destroy()
     }
   }
-  return {handle, owns:wc=>sessions.has(wc.session)}
+  return {handle, owns:wc=>sessions.has(wc.session), reload:win=>pages.get(win.webContents)?.reload()}
 }
 
 module.exports = {create}

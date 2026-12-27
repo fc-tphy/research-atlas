@@ -4,6 +4,7 @@
 #import "../atlas/share_picker.m"
 #import <node_api.h>
 #import "WorkspaceWindow.h"
+#import "SitePin.h"
 #import "Icon.m"
 
 static SharePicker *activePicker;
@@ -102,6 +103,53 @@ static NSWindow *AtlasWindowHandle(napi_env env, napi_value value) {
     return ((__bridge NSView *)*(void **)pointer).window;
 }
 
+static napi_value sitePin(napi_env env, napi_callback_info info) {
+    size_t count = 3;
+    napi_value args[3], result;
+    napi_get_cb_info(env, info, &count, args, NULL, NULL);
+    NSWindow *window = count && NSThread.isMainThread ? AtlasWindowHandle(env, args[0]) : nil;
+    bool chinese = false;
+    if (!window || count < 2 || napi_get_value_bool(env, args[1], &chinese) != napi_ok) {
+        napi_throw_error(env, NULL, "Invalid website window or language");
+        return NULL;
+    }
+    AtlasSitePin *pin = AtlasInstallSitePin(window, chinese);
+    if (count > 2 && !pin.onPress) {
+        // Hand the click back to Electron's main loop. Updating NSWindow.level
+        // alone leaves BrowserWindow's always-on-top state out of sync.
+        napi_threadsafe_function click;
+        if (napi_create_threadsafe_function(env, args[2], NULL, JSString(env, @"AtlasSitePin"),
+                0, 1, NULL, NULL, NULL, deliver, &click) != napi_ok) {
+            napi_throw_error(env, NULL, "Could not attach website pin");
+            return NULL;
+        }
+        napi_unref_threadsafe_function(env, click);
+        pin.onPress = ^(BOOL reload) {
+            void *action = (__bridge_retained void *)(reload ? @"reload" : @"pin");
+            if (napi_call_threadsafe_function(click, action, napi_tsfn_nonblocking) != napi_ok)
+                CFRelease(action);
+        };
+        pin.onClose = ^{ napi_release_threadsafe_function(click, napi_tsfn_release); };
+    }
+    napi_get_undefined(env, &result);
+    return result;
+}
+
+static napi_value siteHint(napi_env env, napi_callback_info info) {
+    size_t count = 2;
+    napi_value args[2], result;
+    napi_get_cb_info(env, info, &count, args, NULL, NULL);
+    NSWindow *window = count && NSThread.isMainThread ? AtlasWindowHandle(env, args[0]) : nil;
+    char text[512];
+    if (window && count == 2 && napi_get_value_string_utf8(env, args[1], text, sizeof(text), NULL) == napi_ok) {
+        for (NSTitlebarAccessoryViewController *item in window.titlebarAccessoryViewControllers)
+            if ([item isKindOfClass:AtlasSitePin.class])
+                [(AtlasSitePin *)item showHint:[NSString stringWithUTF8String:text]];
+    }
+    napi_get_undefined(env, &result);
+    return result;
+}
+
 static napi_value setupWindow(napi_env env, napi_callback_info info) {
     size_t count = 3;
     napi_value args[3], result;
@@ -129,6 +177,8 @@ static napi_value init(napi_env env, napi_value exports) {
     napi_property_descriptor api[] = {
         {"setAppIcon", NULL, AtlasSetIcon, NULL, NULL, NULL, napi_default, NULL},
         {"setupWindow", NULL, setupWindow, NULL, NULL, NULL, napi_default, NULL},
+        {"sitePin", NULL, sitePin, NULL, NULL, NULL, napi_default, NULL},
+        {"siteHint", NULL, siteHint, NULL, NULL, NULL, napi_default, NULL},
         {"share", NULL, share, NULL, NULL, NULL, napi_default, NULL},
         {"fonts", NULL, fonts, NULL, NULL, NULL, napi_default, NULL}
     };

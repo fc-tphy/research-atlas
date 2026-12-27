@@ -26,7 +26,10 @@ ipcRenderer.on('atlas-toggle-focus',()=>{
   }
 })
 window.addEventListener('click',event=>{
-  if (!event.isTrusted || !event.target.closest?.('.resource-menu.editor-menu > button[data-editor-paste]:enabled')) return
+  if (!event.isTrusted) return
+  const url=event.target.closest?.('.resource-menu > button[data-atlas-web-url]:enabled')?.dataset.atlasWebUrl
+  if (url) return ipcRenderer.send('atlas-open-web',url)
+  if (!event.target.closest?.('.resource-menu.editor-menu > button[data-editor-paste]:enabled')) return
   setTimeout(()=>{
     if (document.hasFocus() && document.activeElement?.matches('.cm-content[contenteditable="true"]')) {
       ipcRenderer.send('atlas-paste')
