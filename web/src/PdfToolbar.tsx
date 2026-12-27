@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { DisclosureMenu } from "./DisclosureMenu";
 import { FileTitle, type FileBar } from "./FilePdf";
 import { createPortal } from "react-dom";
 import {
@@ -31,33 +32,13 @@ export type ToolbarAction = {
 };
 
 export function ReaderOptions({ label, icon: Icon, children }: any) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    function away(e: PointerEvent) {
-      if (ref.current?.open && !ref.current.contains(e.target as Node))
-        ref.current.open = false;
-    }
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }, []);
   return (
-    <details
-      className="toolbar-pop"
-      ref={ref}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          e.currentTarget.open = false;
-          e.currentTarget.querySelector("summary")?.focus();
-        }
-      }}
-    >
+    <DisclosureMenu className="toolbar-pop">
       <summary aria-label={label} title={label}>
         <Icon size={15} />
       </summary>
       <div className="reader-options">{children}</div>
-    </details>
+    </DisclosureMenu>
   );
 }
 // Size the flexible track, never the buttons it contains. Showing/hiding a
@@ -184,6 +165,7 @@ export function PdfToolbar({
   return (
     <div
       className="source-toolbar pdf-toolbar"
+      data-pane-drag
       role="toolbar"
       aria-label={t("PDF 阅读工具")}
     >

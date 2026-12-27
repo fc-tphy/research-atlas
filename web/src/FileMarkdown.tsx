@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import Answer from "./Answer";
+import type { MarkdownViewport } from "./markdownViewport";
 
 // Links in a document are relative to its own folder. Backends still enforce
 // each workspace's filesystem and attachment permissions.
@@ -31,13 +32,13 @@ function footnotes(body: string) {
   );
 }
 
-type Props = Pick<React.ComponentProps<typeof Answer>, "imageSource" | "readingNote"> & {
+type Props = Pick<React.ComponentProps<typeof Answer>, "imageSource" | "readingNote" | "highlights"> & {
   text: string;
   open?: React.ComponentProps<typeof Answer>["open"];
 };
 export function MarkdownBody({ text, open = () => {}, ...options }: Props) {
   const run = useMemo(() => ({ answer: footnotes(text) }), [text]);
-  return <Answer run={run} open={open} {...options} />;
+  return <Answer run={run} open={open} sourceLine={0} {...options} />;
 }
 
 export function scrollToHeading(root: Element, hash: string) {
@@ -52,12 +53,14 @@ export function scrollToHeading(root: Element, hash: string) {
   }
 }
 
-export function FileMarkdown({ path, openFile, ...props }: Props & {
+export function FileMarkdown({ path, openFile, viewport, ...props }: Props & {
   path: string;
   openFile: (path: string) => void;
+  viewport?: MarkdownViewport;
 }) {
   return (
     <div
+      ref={viewport?.attach}
       className="rs-markdown"
       onClickCapture={event => {
         const href = (event.target as Element).closest("a")?.getAttribute("href");

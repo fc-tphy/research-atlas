@@ -1,3 +1,4 @@
+import { ChatText } from "./ChatText";
 import React, { useRef, useState } from "react";
 import { ArrowUp, Check, Pencil } from "lucide-react";
 import { t } from "./locale";
@@ -20,9 +21,9 @@ export function replyText(text: string, card?: Row) {
 export function QuestionHistory({ items }: { items?: Row[] }) {
   return items?.map((item, index) => (
     <div key={index} className="chat-answered" dir="auto">
-      {item.title}
+      <ChatText text={item.title} />
       <div className="cx-user" dir="auto">
-        {item.answer}
+        <ChatText text={item.answer} />
       </div>
     </div>
   ));
@@ -71,7 +72,7 @@ export function ChatQuestions({
         const edit = (value: string) => type((old) => ({ ...old, [i]: value }));
         return (
           <fieldset key={i} disabled={sending}>
-            <legend dir="auto">{q.title}</legend>
+            <legend dir="auto"><ChatText text={q.title} /></legend>
             {q.options.map((opt, n) => (
               <button
                 key={n}
@@ -85,8 +86,8 @@ export function ChatQuestions({
                   {selection[i] === n && <Check size={12} />}
                 </span>
                 <span>
-                  {opt.label}
-                  {opt.description && <small>{opt.description}</small>}
+                  <ChatText text={opt.label} />
+                  {opt.description && <small><ChatText text={opt.description} /></small>}
                 </span>
               </button>
             ))}

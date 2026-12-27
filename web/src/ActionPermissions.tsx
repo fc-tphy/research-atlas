@@ -1,7 +1,8 @@
 import { ApprovalScope } from "./ApprovalScope";
+import { TokenHelp, TokenOptions, tokenLabel } from "./TokenHelp";
 import React, { useState } from "react";
 import { GitBranch, Globe, KeyRound, MousePointer2 } from "lucide-react";
-import { api, type Row } from "./shared";
+import { api, fileSize, type Row } from "./shared";
 import { currentLanguage, t } from "./locale";
 
 const l = (en: string, zh: string) => (currentLanguage() === "en" ? en : zh);
@@ -98,18 +99,6 @@ export function actionLabel(kind: string, op: string) {
   );
 }
 
-const credentials: Record<string, string> = {
-  "git-token": "HTTPS · Personal access token",
-  bearer: "Bearer",
-  "private-token": "PRIVATE-TOKEN",
-  "x-api-key": "X-API-Key",
-};
-const fileSize = (bytes: number) =>
-  bytes < 1024
-    ? bytes + " B"
-    : bytes < 1048576
-      ? (bytes / 1024).toFixed(1) + " KiB"
-      : (bytes / 1048576).toFixed(1) + " MiB";
 export function ActionRequest({
   request: r,
   id,
@@ -125,6 +114,7 @@ export function ActionRequest({
   const [scope, setScope] = useState("once");
   const [auth, setAuth] = useState("none");
   const [token, setToken] = useState("");
+  const [options, setOptions] = useState<Record<string,string>>({});
   const p = r.preview;
   const {
     url,
@@ -159,6 +149,7 @@ export function ActionRequest({
           ? {
               scope,
               auth,
+              ...options,
               token: auth === "none" ? "" : token,
             }
           : { scope: "decline" },
@@ -345,16 +336,19 @@ export function ActionRequest({
               disabled={busy}
               onChange={(e) => {
                 setAuth(e.target.value);
+                setOptions({});
                 setToken("");
               }}
             >
               {r.auth.map((k: string) => (
                 <option key={k} value={k}>
-                  {credentials[k] || l("No token", "不使用令牌")}
+                  {tokenLabel(k)}
                 </option>
               ))}
             </select>
           </label>
+          <TokenHelp auth={auth} accounts />
+          <TokenOptions auth={auth} options={options} onChange={setOptions} />
           {auth !== "none" && (
             <>
               <input
@@ -379,13 +373,17 @@ export function ActionRequest({
       )}
       <ApprovalScope
         value={scope} onChange={setScope} disabled={busy}
-        project={!r.account && !r.onceOnly ? l("Remember for this workspace", "在当前工作区记住") : undefined}
+        siteControl={r.account?.method === "browser" && r.kind === "browser" &&
+          ["click", "fill", "append", "select", "hover", "press", "scroll", "drag", "canvas"].includes(r.action)}
       />
       {scope !== "once" && (
         <small>
           {l("Allow future requests without asking", "后续免确认范围")} ·{" "}
           {actionLabel(r.kind, r.kind === "interface" ? r.access : r.action)}
           <code>{r.target}</code>
+          {scope === "site_action" && (r.action === "click"
+            ? l("Includes all buttons for this account on this site, including submit and delete.", "此账号在本站的所有点击都将免确认，包括提交和删除按钮。")
+            : l("Applies to all controls for this action on this site with this account.", "此账号在本站所有控件上的这类操作都将免确认。"))}
         </small>
       )}
       <div>
@@ -393,7 +391,7 @@ export function ActionRequest({
           type="button"
           className="rs-request-allow"
           onClick={() => decide(true)}
-          disabled={busy || (auth !== "none" && !token.trim())}
+          disabled={busy || (auth !== "none" && !token.trim()) || (["header","query"].includes(auth) && !options.field?.trim())}
         >
           {scope !== "once"
             ? download

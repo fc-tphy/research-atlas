@@ -14,10 +14,59 @@ export function pdfPixelRatio(view: { width: number; height: number }) {
   );
 }
 
-// Render the initial page straight into its hidden display canvas. Only a
-// resize or a page change needs a second buffer to keep the old pixels visible.
-export function pdfFrame(surface: HTMLCanvasElement, width: number, height: number) {
-  const bitmap = surface.width ? document.createElement("canvas") : surface;
+// Scroll events are coalesced per frame. Keep the lead in CSS pixels, so
+// narrow split panes can still prepare the same amount of travel in time.
+export function pdfScrollLead(delta: number, height: number) {
+  const distance = Math.abs(delta);
+  if (!distance || distance > height * 2) return 0;
+  return Math.min(1800, Math.max(
+    Math.min(448, height * 0.55), Math.ceil(distance / 32) * 320,
+  ));
+}
+
+// Include the nearest neighbour first. Extra sheets are transient and
+// bounded by both backing pixels and the number of PDF.js text layers.
+export function pdfWarmEdge(
+  edge: number, step: -1 | 1, count: number, covered: number,
+  lead: number, width: number, heightAt: (index: number) => number,
+) {
+  let budget = 4_000_000;
+  for (let n = 0; n < 3 && covered < lead; n++) {
+    const next = edge + step;
+    if (next < 0 || next >= count) break;
+    const height = heightAt(next);
+    if (n > 0) {
+      const ratio = pdfPixelRatio({ width, height });
+      budget -= width * height * ratio ** 2;
+      if (budget < 0) break;
+    }
+    edge = next;
+    covered += height;
+  }
+  return edge;
+}
+
+// Register embedded fonts away from the workbench. Chromium otherwise
+// invalidates unrelated text (including the editor) on every PDF rebuild.
+// Keep the blank document attached so its canvas resolves the same FontFaces.
+let fontHost: HTMLIFrameElement | undefined;
+function pdfRasterDocument(): Document {
+  if (!document.body) return document;
+  if (!fontHost?.isConnected) {
+    fontHost = document.createElement("iframe");
+    fontHost.hidden = true;
+    fontHost.tabIndex = -1;
+    fontHost.setAttribute("aria-hidden", "true");
+    document.body.append(fontHost);
+  }
+  return fontHost.contentDocument ?? document;
+}
+
+// A frame must stay detached until PDF.js has finished drawing its glyphs.
+export function pdfFrame(width: number, height: number) {
+  // Keep the UI realm's prototype for selection, crop and context menu checks
+  // when a completed page is moved back into the reader.
+  const bitmap = pdfRasterDocument().adoptNode(document.createElement("canvas"));
   bitmap.width = width;
   bitmap.height = height;
   return bitmap;
@@ -35,6 +84,7 @@ export function publishPdfFrame(surface: HTMLCanvasElement, frame: HTMLCanvasEle
 export function openPdf(url: string, worker?: PDFWorker, data?: ArrayBuffer) {
   return getDocument({
     worker,
+    ownerDocument: pdfRasterDocument(),
     ...(data ? { data } : { url }),
     isEvalSupported: false,
     useSystemFonts: true,
@@ -59,6 +109,10 @@ type Source = {
 };
 const openSources = new Map<string, Source>();
 const idle = new Map<string, Source>();
+// Keep one short handoff for a reader remounting mid-download. A sweep of
+// slow tabs must not leave one network request and worker per closed tab.
+let abandoned: { url: string; entry: Source } | undefined;
+const remountMs = 350;
 const idleMs = 12_000;
 // Leave a short window to go through a script and back to the PDF. After
 // leaving every reader, don't hold an entire comparison worker for 12 s.
@@ -211,6 +265,7 @@ function createSource(url: string, size?: number, original?: ArrayBuffer): Sourc
 
 function dispose(url: string, entry: Source) {
   if (entry.users || openSources.get(url) !== entry) return;
+  if (abandoned?.entry === entry) abandoned = undefined;
   clearTimeout(entry.timer);
   idle.delete(url);
   openSources.delete(url);
@@ -245,6 +300,7 @@ export function acquireSourceFile(url: string, keepWarm = false, size?: number, 
   const entry = existing ?? createSource(url, size, original);
   clearTimeout(inactive);
   openSources.set(url, entry);
+  if (abandoned?.entry === entry) abandoned = undefined;
   clearTimeout(entry.timer);
   idle.delete(url);
   entry.warm ||= keepWarm;
@@ -270,7 +326,12 @@ export function acquireSourceFile(url: string, keepWarm = false, size?: number, 
       // An abandoned download may finish after a newer document. Dispose
       // it then, without evicting the user's last fully displayed tab.
       const superseded = !entry.ready;
-      const pending = entry.timer = setTimeout(() => dispose(url, entry), idleMs);
+      if (superseded) {
+        if (abandoned) dispose(abandoned.url, abandoned.entry);
+        if (document.hidden) return dispose(url, entry);
+        abandoned = { url, entry };
+      }
+      const pending = entry.timer = setTimeout(() => dispose(url, entry), superseded ? remountMs : idleMs);
       void entry.file.promise.then(
         () => {
           if (entry.users || entry.timer !== pending || openSources.get(url) !== entry || idle.has(url))
@@ -296,5 +357,6 @@ document.addEventListener("visibilitychange", () => {
   comparisonUntil = 0;
   dropReturning();
   releaseSpare();
+  if (abandoned) dispose(abandoned.url, abandoned.entry);
   for (const [url, source] of idle) dispose(url, source);
 });

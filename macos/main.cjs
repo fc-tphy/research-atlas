@@ -15,9 +15,8 @@ const native = require(join(resources, 'AtlasNative.node'))
 // Avoid keeping transient GPU copies of large bitmaps on Retina displays.
 // Compositing, GPU rasterization and WebGL stay enabled.
 app.commandLine.appendSwitch('disable-accelerated-2d-canvas')
-// This is a ceiling, not a reservation. Rapid Retina hand-offs between a
-// catalog and 4K pages could exhaust 224 MiB and leave unpainted tiles.
-app.commandLine.appendSwitch('force-gpu-mem-available-mb', '256')
+// Let Chromium budget raster tiles for the actual display and available
+// memory. A fixed desktop budget can evict visible tiles in Retina splits.
 app.commandLine.appendSwitch('default-tile-width', '256')
 app.commandLine.appendSwitch('default-tile-height', '256')
 const profile = app.getPath('userData')
@@ -220,6 +219,49 @@ ipcMain.on('atlas-paste',event=>{
   if (event.sender!==wc || event.senderFrame!==wc.mainFrame || !trusted(wc.getURL())) return
   wc.paste()
 })
+// User-opened sites get neither the app preload nor the connected accounts'
+// cookies, authorizations or automation controls.
+let linkSession
+function webURL(url) {
+  try {
+    const parsed = new URL(url)
+    return ['https:','http:'].includes(parsed.protocol) && !parsed.username && !parsed.password && !trusted(url)
+  } catch { return false }
+}
+function protectLink(contents) {
+  for (const event of ['will-navigate','will-redirect']) {
+    contents.on(event,(e,url)=>{ if (!webURL(url)) e.preventDefault() })
+  }
+  contents.setWindowOpenHandler(()=>({action:'deny'}))
+  contents.on('context-menu',(_,info)=>{
+    const items = []
+    if (webURL(info.linkURL)) items.push(
+      {label:t('Open in default browser','在默认浏览器中打开'),click:()=>external(info.linkURL)},
+      {label:t('Copy link address','复制链接地址'),click:()=>require('electron').clipboard.writeText(info.linkURL)})
+    if (info.isEditable) items.push({role:'cut'},{role:'copy'},{role:'paste'})
+    else if (info.selectionText) items.push({role:'copy'})
+    if (items.length) Menu.buildFromTemplate(items).popup({window:BrowserWindow.fromWebContents(contents)})
+  })
+}
+ipcMain.on('atlas-open-web',(event,url)=>{
+  if (!main || main.isDestroyed() || !main.isFocused()) return
+  const wc=main.webContents
+  if (event.sender!==wc || event.senderFrame!==wc.mainFrame || !trusted(wc.getURL()) || !webURL(url)) return
+  if (!linkSession) {
+    linkSession = require('electron').session.fromPartition('atlas-link-preview')
+    linkSession.setPermissionRequestHandler((_wc,_permission,done)=>done(false))
+    linkSession.setPermissionCheckHandler(()=>false)
+    linkSession.webRequest.onBeforeRequest((details,done)=>done({cancel:trusted(details.url)}))
+  }
+  const win = new BrowserWindow({width:1060,height:820,title:new URL(url).host,
+    webPreferences:{...secure,session:linkSession}})
+  win.loadURL(url).catch(error=>{
+    if (win.isDestroyed() || error.code==='ERR_ABORTED') return
+    dialog.showMessageBox(win,{type:'warning',message:t('Could not open this website.','无法打开此网站。'),
+      detail:new URL(url).host,buttons:[t('Open in default browser','在默认浏览器中打开'),t('Close','关闭')],cancelId:1})
+      .then(({response})=>{ if (!response) external(url); if (!win.isDestroyed()) win.close() })
+  })
+})
 function protect(contents) {
   // Unhandled text fields and rendered documents still need the system menu.
   contents.on('context-menu',(event,info)=>{
@@ -273,15 +315,27 @@ async function open(message) {
   zh = info.preferences.language === 'zh'
   const key = profileData().partitions?.[library] || keyFor(library)
   accountSites = require('./account_sites.cjs').create({electron:require('electron'),profile,library:key,secure,t,
+    showHint:(win,text)=>native.siteHint(win.getNativeWindowHandle(),text),
     progress:data=>send({event:'site-transfer',...data})})
   app.on('web-contents-created',(_,contents)=>{
-    if (!accountSites.owns(contents)) protect(contents)
+    if (linkSession && contents.session===linkSession) return protectLink(contents)
+    if (!require('./atlas_controls.cjs').isTaskSession(contents.session) && !accountSites.owns(contents)) protect(contents)
   })
   // Attach before first show, including sign-in, verification, automated
   // browsing and document windows. Never reposition a reused site window.
   app.on('browser-window-created',(_,win)=>{
-    const anchor = main && !main.isDestroyed() && accountSites.owns(win.webContents) ? main : null
-    native.setupWindow(win.getNativeWindowHandle(),false,anchor?.getNativeWindowHandle())
+    if (require('./atlas_controls.cjs').isTaskSession(win.webContents.session)) return
+    const preview = linkSession && win.webContents.session===linkSession
+    const site = preview || accountSites.owns(win.webContents)
+    const anchor = site && main && !main.isDestroyed() ? main : null
+    const handle = win.getNativeWindowHandle()
+    native.setupWindow(handle,false,anchor?.getNativeWindowHandle())
+    if (site) native.sitePin(handle,zh,action=>{
+      if (win.isDestroyed()) return
+      if (action==='reload') return preview ? win.webContents.reload() : accountSites.reload(win)
+      win.setAlwaysOnTop(!win.isAlwaysOnTop(),'floating')
+      native.sitePin(handle,zh)
+    })
   })
   main = new BrowserWindow({
     title:'Research Atlas',width:1450,height:940,minWidth:720,minHeight:480,
@@ -304,7 +358,7 @@ async function open(message) {
 async function action(name, o) {
   switch(name) {
     case 'siteAccount': return accountSites.handle(o)
-    case 'atlasUI': return require('./atlas_controls.cjs').operate(main, o, trusted)
+    case 'atlasUI': return require('./atlas_controls.cjs').operateInBackground(main, o, trusted, secure)
     case 'libraries': return libraryAction(o)
     case 'fonts': return native.fonts()
     case 'share':
@@ -336,6 +390,7 @@ async function action(name, o) {
       return true
     }
     case 'reveal': shell.showItemInFolder(o.path); return true
+    case 'documentOpen': return /\.(?:pdf|png|jpe?g|webp|gif|avif)$/i.test(o.path) && fs.lstatSync(o.path).isFile() && !(await shell.openPath(o.path))
     case 'folderOpen': return fs.statSync(o.path).isDirectory() && !(await shell.openPath(o.path))
     default: throw Error('Unsupported action')
   }
@@ -439,7 +494,13 @@ function run() {
   channel=serviceChannel(child.stdio[3],msg=>{
     if (msg.event==='ready') open(msg).catch(fail)
     else if (msg.event==='activity') finish(msg)
-    else if (msg.event==='language') { zh=msg.language==='zh'; if (main) menu() }
+    else if (msg.event==='language') {
+      zh=msg.language==='zh'
+      if (main) menu()
+      if (accountSites) for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && accountSites.owns(win.webContents)) native.sitePin(win.getNativeWindowHandle(),zh)
+      }
+    }
     else if (msg.id) action(msg.action,msg.options).then(value=>send({id:msg.id,value}),()=>send({id:msg.id,error:true}))
   },fail,()=>{ if(leaving && migration) void completeMigration(); else app.quit() })
 }

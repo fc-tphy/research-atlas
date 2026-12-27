@@ -13,6 +13,8 @@ import time
 import uuid
 from pathlib import Path
 
+from . import author_names
+
 RESOURCES = Path(__file__).resolve().parents[1]
 # Bundled code and migrations live in the signed, read-only app. Only a
 # packaged interpreter may opt into a separate writable library directory.
@@ -210,9 +212,10 @@ def _initialize():
                 )
     with db(True) as c:
         from .journal import recover
-        from . import task_retention
+        from . import approval_memory, task_retention
 
         task_retention.install(c)
+        approval_memory.upgrade_saved_actions(c)
         recover(c)
         from . import catalog
 
@@ -335,7 +338,7 @@ def link(c, source, target, kind, scope="", **attrs):
 
 
 def edges(c, ident):
-    return [
+    result = [
         decoded(r, "data")
         for r in c.execute(
             """SELECT e.*,a.title source_title,b.title target_title,a.kind source_kind,b.kind target_kind
@@ -344,6 +347,12 @@ def edges(c, ident):
             (ident, ident),
         )
     ]
+    for edge in result:
+        if edge["source_kind"] == "person":
+            edge["source_title"] = author_names.display(edge["source_title"])
+        if edge["target_kind"] == "person":
+            edge["target_title"] = author_names.display(edge["target_title"])
+    return result
 
 
 def graph(c, ident, depth=1):

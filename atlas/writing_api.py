@@ -28,7 +28,7 @@ from . import (
 from . import project_outputs
 from . import writing_review as review
 from . import writing_sources as sources
-from .store import AtlasError, db, get, require, setting, sha, update
+from .store import AtlasError, db, dump, get, require, setting, sha, update
 
 router = APIRouter(prefix="/api/v1/writing", tags=["Writing"])
 
@@ -127,6 +127,7 @@ def create(p: dict):
                     if t["resource"] in ids
                 ]
                 meta["active"] = s["active"]
+                meta["pinned_target"] = s.get("pinned_target", "")
                 meta["sources"] = [
                     {
                         **r,
@@ -171,9 +172,17 @@ def linked_files(kind: str, owner: str, target: str, path: str = "", file: bool 
 
 
 @router.get("/{mid}")
-def manuscript(mid: str, since: str = ""):
+def manuscript(mid: str, since: str = "", known: str | None = None):
     with db(True) as c:
-        return view(c, mid, w.refresh(c, mid, polling=bool(since)), since)
+        result = view(c, mid, w.refresh(c, mid, polling=bool(since)), since)
+    # File stamps, builds and permissions can change independently of the source head.
+    # Compare after releasing the writer, and keep the old response for other clients.
+    if known is not None and result.get("unchanged"):
+        snapshot = sha(dump(result).encode())
+        if known == snapshot:
+            return {"head": since, "unchanged": True, "same_snapshot": True}
+        result["snapshot"] = snapshot
+    return result
 
 
 @router.put("/{mid}")
@@ -261,7 +270,10 @@ def mutate(mid: str, p: dict):
         elif op == "figures":
             require(role in ("owner", "editor"), "This action requires an editor", 403)
             result = writing_figures.insert(c, mid, s, p, prepared, author)
-        elif op in ("mkdir", "upload", "rename", "move", "remove"):
+        elif op == "upload":
+            result = {"paths": []}
+            w.change_files(c, mid, s, p, uploaded=result["paths"])
+        elif op in ("mkdir", "rename", "move", "remove"):
             w.change_files(c, mid, s, p)
         elif op == "tree":
             from .workspace_files import writing_tree
@@ -275,7 +287,13 @@ def mutate(mid: str, p: dict):
         elif op == "sync":
             return build.sync(c, mid, p, s)
         elif op == "build":
-            result = build.request(c, mid, clean=p.get("clean", False), entry=p.get("entry"))
+            # The editor sends the pane's filename as a hint. Resolve it against
+            # the latest saved settings, then return that exact state to the UI.
+            result = build.request(
+                c, mid, clean=p.get("clean", False),
+                entry=None if s.get("pinned_target") else p.get("entry"),
+                state=s,
+            )
         elif op == "stop":
             row = c.execute(
                 "SELECT id FROM jobs WHERE id=? AND kind='build' AND json_extract(payload,'$.id') IN (SELECT id FROM builds WHERE owner=?)",

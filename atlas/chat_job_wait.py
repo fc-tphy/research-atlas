@@ -5,6 +5,25 @@ import time
 from .store import db, dump
 
 
+def wait_for_download(snapshot, args, key, check):
+    """Wait locally between API calls, never holding a transaction while a worker downloads."""
+    if args.get("wait") is False or not isinstance(args.get("id"), str):
+        return
+    while True:
+        with db() as c:
+            check(c)
+            pending = c.execute(
+                """SELECT 1 FROM jobs j JOIN chat_jobs cj ON cj.job=j.id
+                   WHERE j.id=? AND cj.workspace=? AND j.kind='download' AND j.status IN ('queued','running')
+                   AND NOT EXISTS (SELECT 1 FROM receipts WHERE key=?)
+                   AND NOT EXISTS (SELECT 1 FROM turn_steers WHERE run=? AND state='pending')""",
+                (args["id"], snapshot["workspace_type"], key, snapshot["run_id"]),
+            ).fetchone()
+        if not pending:
+            return
+        time.sleep(0.5)
+
+
 class WorkspaceJobs:
     def __init__(self):
         self.pending = {}

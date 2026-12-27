@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, quote
 
 import httpx
 
-from . import connectors
+from . import connectors, site_auth
 from .io_wait import wait_for_io
 from .network_routes import proxy_for, verified_tunnel
 from .store import AtlasError, dump, require, sha
@@ -265,7 +265,7 @@ def plan(name, action, data):
     if kind != "github":
         auth.append("private-token")
     if not forge:
-        auth.append("x-api-key")
+        auth = ["none", *site_auth.FORMATS]
     return {"request": {"kind": kind, "action": op, "access": access, "target": target, "auth": auth,
                         "preview": preview, "onceOnly": upload or "payload" in preview or
                         action == "create_repo" or op == "pr.merge"},
@@ -328,13 +328,9 @@ def execute(plan, auth, monitor, progress=None):
     if "uploads" in plan:
         monitor()
         fields = _stream_files(plan, preview, headers, progress)
-    secret = auth.get("secret")
-    if auth["auth"] == "bearer":
-        headers["Authorization"] = "Bearer " + secret
-    elif secret:
-        headers[auth["auth"]] = secret
     proxy = proxy_for(url)
     target, host, extensions = connectors.public_target(url, web=True)
+    target, redact = site_auth.inject(headers, target, auth)
     if proxy:
         extensions = verified_tunnel(extensions)
 
@@ -348,12 +344,15 @@ def execute(plan, auth, monitor, progress=None):
                     if len(output) > 65536:
                         break
                 text = output.decode("utf-8", "replace")
-                if secret:
-                    text = text.replace(secret, "[redacted]")
+                for value in redact:
+                    text = text.replace(value, "[redacted]")
                 result = {"status": "ok" if response.is_success else "error", "http": response.status_code,
                           "output": text[:48000], "truncated": len(text) > 48000}
                 if not response.is_success:
-                    result["message"] = f"HTTP {response.status_code} {response.reason_phrase}"
+                    reason = response.reason_phrase
+                    for value in redact:
+                        reason = reason.replace(value, "[redacted]")
+                    result["message"] = f"HTTP {response.status_code} {reason}"
                 if response.status_code == 413:
                     result["message"] = "HTTP 413 · The website or its proxy rejected the upload size."
                 return result

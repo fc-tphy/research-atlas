@@ -78,6 +78,24 @@ def capture(c, s, raw):
     require(isinstance(raw, dict), "当前界面无效")
     module = s["workspace_type"]
     screen = {"module": module, "surface": "overview"}
+    window = raw.get("ai_permissions")
+    tabs = ("defaults", "records", "files", "online")
+    if isinstance(window, dict) and window.get("tab") in tabs:
+        view = screen["ai_permissions"] = {"tab": window["tab"], "tabs": list(tabs), "read_only": True}
+        if view["tab"] == "online":
+            from .site_auth import FORMATS, PRESETS
+            methods = ("browser", "device", "token", "oauth")
+            view["providers"] = ["github", "gitlab", "overleaf", "site"]
+            if window.get("provider") in view["providers"]:
+                view["provider"] = window["provider"]
+                if window.get("method") in methods:
+                    view["method"] = window["method"]
+                if isinstance(window.get("methods"), list):
+                    view["methods"] = [m for m in methods if m in window["methods"]]
+                if window.get("auth") in FORMATS:
+                    view["auth"] = window["auth"]
+                if window.get("preset") in tuple(PRESETS):
+                    view["preset"] = window["preset"]
     for source, key in (("scope", "workspace"), ("object", "record")):
         ident = raw.get(source)
         if not isinstance(ident, str) or not ident:

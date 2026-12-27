@@ -1,3 +1,5 @@
+import { canStartDrag } from "./primaryDrag";
+import { WorkTitle } from "./ChatText";
 import { IdleCache } from "./idleCache";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CitationButton } from "./CitationPopover";
@@ -191,7 +193,7 @@ function Related({ w, open, act, refresh }: any) {
           ]}
           render={(r) => (
             <>
-              <span>{r.title}</span>
+              <span>{r.kind === "work" ? <WorkTitle text={r.title} /> : r.title}</span>
               <small>{L(r.edge.kind)}</small>
             </>
           )}
@@ -805,7 +807,7 @@ function Info({ w, target, open, act, refresh, acquire, card, version }: any) {
           className="dock-title"
           lang={contentLanguage(target.title || w.title)}
         >
-          {target.kind === "asset" ? asset?.filename || target.title : w.title}
+          {target.kind === "asset" ? asset?.filename || target.title : <WorkTitle text={w.title} />}
         </h3>
         {work && (
           <div className="dock-actions">
@@ -879,7 +881,7 @@ function Info({ w, target, open, act, refresh, acquire, card, version }: any) {
                   {target.kind === "asset" && (
                     <>
                       <dt>{t("所属文献")}</dt>
-                      <dd>{w.title}</dd>
+                      <dd><WorkTitle text={w.title} /></dd>
                     </>
                   )}
                   <dt>{t("版本")}</dt>
@@ -1115,7 +1117,7 @@ function PanelContent({ target, tab, rev, open, act, refresh, acquire }: any) {
   if (target.kind === "candidate" || target.kind === "file")
     return (
       <>
-        <h3>{target.title}</h3>
+        <h3>{target.kind === "candidate" ? <WorkTitle text={target.title} /> : target.title}</h3>
         <p>{target.description}</p>
       </>
     );
@@ -1137,7 +1139,7 @@ function PanelContent({ target, tab, rev, open, act, refresh, acquire }: any) {
     <>
       {target.kind === "asset" && tab !== "info" && (
         <small>
-          {t("所属文献")} · {w.title}
+          {t("所属文献")} · <WorkTitle text={w.title} />
         </small>
       )}
       {tab === "info" ? (
@@ -1332,6 +1334,7 @@ export function BottomPanel({ open, act, refresh, rev, acquire }: any) {
             }
           }}
           onPointerDown={(e) => {
+            if (!canStartDrag(e)) return;
             const el = e.currentTarget,
               y = e.clientY,
               h = panel.current!.offsetHeight;
@@ -1399,7 +1402,7 @@ export function BottomPanel({ open, act, refresh, rev, acquire }: any) {
         {opened && tab === "notes" && ui.page === "literature" && <div id="dock-note-actions" />}
         {one && (!opened || tab !== "info") && !(ui.page === "literature" && tab === "notes") && (
           <span className="dock-target" title={one.title}>
-            {one.title}
+            {one.kind === "work" ? <WorkTitle text={one.title} /> : one.title}
           </span>
         )}
         <DetailsToggle collapse />

@@ -139,9 +139,11 @@ def definitions(snapshot):
 
 def replies(snapshot, calls, step, local, check):
     from .assistant import call_tool, event, independent_read
+    from . import chat_approval
     # Validate the whole native batch before the first possible side effect.
     inputs = [tool_json.arguments(call["function"].get("arguments")) for call in calls]
     messages = []
+    interrupted = False
     for index, (call, args) in enumerate(zip(calls, inputs)):
         fn = call["function"]
         name = fn["name"]
@@ -149,6 +151,17 @@ def replies(snapshot, calls, step, local, check):
             # Return valid JSON in the next provider request as well.
             fn["arguments"] = dump(args)
         ident = f"api-read-{step}-{index}"
+        target = {"tool_name": name} if local else {"tool_call_id": call["id"]}
+        if not interrupted and snapshot.get("module_chat") and not snapshot.get("analysis_only"):
+            with db() as c:
+                interrupted = bool(c.execute(
+                    "SELECT 1 FROM turn_steers WHERE run=? AND state='pending' LIMIT 1",
+                    (snapshot["run_id"],),
+                ).fetchone())
+        if interrupted:
+            # Most providers require an answer for every call, even skipped ones.
+            messages.append({"role": "tool", **target, "content": dump(chat_approval.skipped())})
+            continue
         try:
             require(name in permitted(snapshot), "工具超出会话权限", 403)
             if index and snapshot.get("module_chat") and not snapshot.get("analysis_only"):
@@ -157,6 +170,9 @@ def replies(snapshot, calls, step, local, check):
                     event(c, snapshot["run_id"], "chat_phase", {"phase": "tool", "tool": name})
             key = snapshot["run_id"] + ":" + ident
             digest = sha(dump([name,args]).encode())
+            if name == "workspace_job" and snapshot.get("module_chat"):
+                from .chat_job_wait import wait_for_download
+                wait_for_download(snapshot, args, key, check)
             # Keep mutations and their receipts atomic. Network-only reads run outside the writer lock.
             writing = name not in {"search_web", "read_web_page", "read_review_original",
                                    "search_review_references", "read_review_reference"}
@@ -197,18 +213,14 @@ def replies(snapshot, calls, step, local, check):
                         event(c, snapshot["run_id"], "tool", {"name": name, "receipt": result,
                               **({"command": (args.get("data") or {}).get("command", "")}
                                  if name == "use_local_path" else {})})
-            content = chat_context.model_receipt(name, args, result, ident)
+            interrupted = isinstance(result, dict) and result.get("status") == "not_executed"
+            content = result if interrupted else chat_context.model_receipt(name, args, result, ident)
         except (AtlasError, ValueError, TypeError, KeyError) as exc:
             content = {"error": str(exc)[:400]}
             with db(True) as c:
                 check(c)
                 event(c, snapshot["run_id"], "tool_error", {"name": name, "message": content["error"]})
-        message = {"role": "tool", "content": dump(content)}
-        if local:
-            message["tool_name"] = name
-        else:
-            message["tool_call_id"] = call["id"]
-        messages.append(message)
+        messages.append({"role": "tool", **target, "content": dump(content)})
     return messages
 
 

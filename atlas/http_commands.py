@@ -27,10 +27,12 @@ class AtlasRouter(APIRouter):
             "/query",
             "/filter",
             "/folder-memberships",
+            "/{pid}/tree/branches",  # Read-only, expanded paths can exceed URL limits.
             "/binding",
             "/resolve",
             # Desktop commands may wait for the user. Never hold a database write lock over a dialog.
             "/file-preview",
+            "/{name}/conversations/{cid}/turns/{run}/file-action",
             "/share-file",
             "/share-file/attachments",
             "/assets/{aid}/save-pdf",
@@ -41,6 +43,8 @@ class AtlasRouter(APIRouter):
 
             @functools.wraps(original)
             def endpoint(*args, **kwargs):
+                if path == "/reader" and kwargs.get("private_view"):
+                    return original(*args, **kwargs)
                 key = request_key.get()
                 frequent = path == "/reader" and (kwargs.get("p") or {}).get("op") in (
                     "position",

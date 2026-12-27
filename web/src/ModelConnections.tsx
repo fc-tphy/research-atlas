@@ -9,6 +9,7 @@ import {
   Search,
   SlidersHorizontal,
   Terminal,
+  Network,
   Unplug,
   Trash2,
   X,
@@ -25,6 +26,7 @@ import {
 import { t } from "./locale";
 import { effortLabel } from "./chatDraft";
 import { ConnectionUsage, UsageButton } from "./ConnectionUsage";
+import { ModelNetwork } from "./ModelNetwork";
 import {
   notifyConnections,
   useConnections,
@@ -391,15 +393,19 @@ function LocalCliPicker({
 }
 
 const newCli = ":add-cli";
+const network = ":network";
 
 export function ModelConnections({ visible = true }: { visible?: boolean }) {
   const { data, error, setData, loading } = useConnections("", visible);
   const [selected, select] = useState("");
   const [fresh, create] = useState<Row | null>(null);
   const [cliDraft, setCliDraft] = useState<Row | null>(null);
+  const [networkOpen, openNetwork] = useState(false);
+  const [networkTarget, setTarget] = useState("");
   const [pending, setPending] = useState(new Set<string>());
   const rows: Row[] = data.items;
-  const active = selected === newCli && cliDraft ? newCli
+  const active = selected === network ? network
+    : selected === newCli && cliDraft ? newCli
     : fresh?.id === selected || rows.some(row => row.id === selected) ? selected
     : (rows.find(row => row.available) || rows[0])?.id ?? fresh?.id ?? (cliDraft ? newCli : undefined);
   const start = (type: "API" | "CLI", preset?: Row) => {
@@ -434,7 +440,7 @@ export function ModelConnections({ visible = true }: { visible?: boolean }) {
   // Never serialize API keys or keep every provider's model catalog mounted.
   const panels = rows.filter(row => (visible && row.id === active) || pending.has(row.id));
   if (fresh && !panels.some(row => row.id === fresh.id)) panels.push(fresh);
-  if (!visible && !cliDraft && !panels.length) return null;
+  if (!visible && !cliDraft && !panels.length && !networkOpen) return null;
   const addActions = (
     <div className="connection-add-actions">
       {(["CLI", "API"] as const).map((type) => {
@@ -457,6 +463,15 @@ export function ModelConnections({ visible = true }: { visible?: boolean }) {
           </button>
         );
       })}
+      <button className="btn" type="button" title={t("网络修复")} aria-label={t("网络修复")}
+        aria-pressed={active === network} onClick={() => {
+          if (active !== network) setTarget(active || "");
+          openNetwork(true);
+          select(network);
+        }}>
+        <Network size={14} aria-hidden="true" />
+        <span>{t("网络修复")}</span><span className="connection-short">{t("网络")}</span>
+      </button>
     </div>
   );
   return (
@@ -507,6 +522,9 @@ export function ModelConnections({ visible = true }: { visible?: boolean }) {
               </div>
               {addActions}
             </nav>
+            {networkOpen && <div className="connection-content" hidden={!visible || active !== network}>
+              <ModelNetwork preferred={networkTarget} rows={rows} visible={visible && active === network} />
+            </div>}
             {cliDraft && (
               <div className="connection-content" hidden={!visible || active !== newCli}>
                 <LocalCliPicker

@@ -1,5 +1,7 @@
 """Per-turn, read-only access to explicitly selected library originals."""
 
+from pypdf import PdfReader
+
 from . import catalog, formats, library
 from .library import verified_asset_path as original
 from .store import dump, get, require
@@ -150,7 +152,7 @@ def read(c, s, ident, section=0, offset=0):
             if allowed
             else "Ask the user to attach an original with 附给 Codex. Stop attempting alternate tools for this file."
             if candidates
-            else "This record has no original. To obtain it, call literature_workflow with action download and data.work, then check workspace_job."
+            else "No original. Use literature_workflow download with data.work and optionally data.url, or attach with data.work and data.path for a verified PDF."
         )
         return info
     a = allowed[0]
@@ -162,10 +164,18 @@ def read(c, s, ident, section=0, offset=0):
         type(section) is int and type(offset) is int and offset >= 0,
         "页或章节和偏移量必须是整数",
     )
-    parts = None
-    if not count:
-        parts = formats.sections(a, path.read_bytes())
+    part = None
+    if not count and formats.kind(a["filename"]) == "pdf":
+        # Allow page reads immediately after attachment, while indexing is queued.
+        with path.open("rb") as stream, PdfReader(stream) as doc:
+            count = len(doc.pages)
+            if count and -count <= section < count:
+                part = formats.pdf_section(section % count, doc.pages[section])
+    elif not count:
+        parts = formats.asset_sections(a)
         count = len(parts)
+        if count and -count <= section < count:
+            part = parts[section]
     result = describe(a) | {"sections": count}
     if not count:
         return {
@@ -176,14 +186,14 @@ def read(c, s, ident, section=0, offset=0):
     if section < 0:
         section += count
     require(0 <= section < count, f"页或章节超出范围，可用 0 至 {count - 1}，末页用 -1")
-    if parts is None:
+    if part is None:
         row = c.execute(
             "SELECT title,body FROM extraction_sections WHERE asset=? AND seq=?",
             (a["id"], section),
         ).fetchone()
         title, body = row["title"], row["body"]
     else:
-        title, body = parts[section]["title"], parts[section]["body"]
+        title, body = part["title"], part["body"]
     text = body[offset : offset + 12000]
     nxt = (
         {"section": section, "offset": offset + len(text)}

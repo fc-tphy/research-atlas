@@ -1,3 +1,5 @@
+import { canStartDrag } from "./primaryDrag";
+import { WorkTitle } from "./ChatText";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   Paperclip,
@@ -41,6 +43,7 @@ export function useColumns(view: string, legacy?: string[]) {
     visible: saved.visible || [
       ...new Set([
         ...defaultColumns,
+        "format",
         ...(legacy || []).filter((c) => c !== "analysis"),
       ]),
     ],
@@ -116,6 +119,7 @@ export function fileState(w: Row) {
 }
 export function CatalogTable({
   rows,
+  manageAttachments,
   select,
   sort,
   sortBy,
@@ -148,7 +152,7 @@ export function CatalogTable({
   const template = cols.map((c) => "minmax(0, " + widths[c] + "fr)").join(" ");
 
   function resizeFrom(e: React.PointerEvent<HTMLSpanElement>, c: string) {
-    if (e.button !== 0 || !e.isPrimary) return;
+    if (!canStartDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     gesture.current = {
@@ -267,7 +271,7 @@ export function CatalogTable({
                       {w.manual_filing && (
                         <span className="manual-filing">{t("手动归档")}</span>
                       )}
-                      {w.title}
+                      <WorkTitle text={w.title} />
                     </span>
                     {stacked && (
                       <small title={w.authors?.join(" · ")}>
@@ -280,14 +284,32 @@ export function CatalogTable({
                     {shortAuthors(w) || "—"}
                   </span>
                 ) : c === "format" ? (
-                  <span
+                  <button
+                    type="button"
                     className="file-state"
-                    title={f.label}
-                    aria-label={f.label}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      select.showMenu(w, e.currentTarget, e.clientX, e.clientY);
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        select.showMenu(w, e.currentTarget);
+                      }
+                    }}
+                    title={t("管理附件") + " · " + f.label}
+                    aria-label={[t("管理附件"), w.title, f.label].join(" · ")}
+                    onClick={e => {
+                      e.stopPropagation();
+                      if (e.detail < 2) manageAttachments(w);
+                    }}
+                    onDoubleClick={e => e.stopPropagation()}
                   >
                     <Icon size={15} />
                     {f.n > 1 && f.n}
-                  </span>
+                  </button>
                 ) : c === "analysis" ? (
                   t(sortStatus[w.analysis] || w.analysis)
                 ) : w[c] == null || w[c] === "" ? (

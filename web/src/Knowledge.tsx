@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import { ResourceCollection } from "./workspaceUI";
 import { t } from "./locale";
 import React, { useState } from "react";
@@ -74,7 +75,7 @@ export function Recommendations({ scope = "", act, refresh, open, rev }: any) {
           open={(r) => open(r.work)}
           render={(r) => (
             <div className="candidate">
-              <strong>{r.work.title}</strong>
+              <strong><WorkTitle text={r.work.title} /></strong>
               <p>
                 {r.reasons
                   .map(
@@ -196,7 +197,7 @@ export function Author({ obj, act, refresh, open }: any) {
             local
             open={open}
             onSelect={(rs) => W(rs.map((r) => r.id))}
-            render={(r) => <span>{r.title}</span>}
+            render={(r) => <span><WorkTitle text={r.title} /></span>}
           />
           <Button
             primary

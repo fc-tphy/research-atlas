@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import React, { Fragment, useLayoutEffect, useRef, useState } from "react";
 import {
   dividerSize,
@@ -242,7 +243,7 @@ export function ResizablePanes({
     index: number,
     stacked: boolean,
   ) {
-    if (e.button !== 0 || !e.isPrimary) return;
+    if (!canStartDrag(e)) return;
     e.preventDefault();
     const sash = e.currentTarget,
       start = stacked ? e.clientY : e.clientX;
@@ -277,6 +278,8 @@ export function ResizablePanes({
       style={
         {
           "--split-min": minimum + "px",
+          "--split-view-width": mixed && width ? width + "px" : undefined,
+          "--split-view-height": mixed && height ? height + "px" : undefined,
           gridTemplateRows,
           gridTemplateColumns:
             fixedRow && !mixed ? `minmax(${rowMin}px, 1fr)` : undefined,
@@ -284,6 +287,7 @@ export function ResizablePanes({
       }
     >
       {tracks.map((track, i) => {
+        const box = geometry?.boxes.get(track.id);
         const divider = geometry?.dividers.get(track.id);
         const betweenRows = rowBoundary(i);
         const stacked = divider ? divider.node.axis === "y" : verticalStack || betweenRows;
@@ -338,9 +342,9 @@ export function ResizablePanes({
               key="pane"
               className="split-track"
               data-track={track.id}
-              style={
-                geometry ? geometry.boxes.get(track.id) : positions[i].pane
-              }
+              data-fit-x={!!width && box?.width > width || undefined}
+              data-fit-y={!!height && box?.height > height || undefined}
+              style={geometry ? box : positions[i].pane}
             >
               {track.content}
             </div>

@@ -112,6 +112,15 @@ def enqueue(c, workspace, cid, run, p):
         }
         by_id = {a["asset_id"]: a for a in [*sources, *sub.get("library_sources", [])]}
         payload["library_sources"] = list(by_id.values())
+    if row["backend"] == "cli":
+        require(not payload["workspace_images"] and not (payload.get("context") or {}).get("visual"),
+                "此 CLI 接口支持文字附件", 422)
+    # A new instruction takes precedence over a blocked tool. The prompt and
+    # withdrawal commit together, so a rejected/duplicate steer changes nothing.
+    if c.execute(
+        "UPDATE approvals SET decision='superseded' WHERE run=? AND decision IS NULL", (run,)
+    ).rowcount:
+        payload["deferred_approval"] = True
     payload["after_cursor"] = c.execute(
         "SELECT coalesce(max(cursor),0) FROM events WHERE run=?", (run,)
     ).fetchone()[0]
@@ -119,6 +128,8 @@ def enqueue(c, workspace, cid, run, p):
         "INSERT INTO turn_steers(id,run,prompt,payload,fingerprint,state,created) VALUES(?,?,?,?,?,'pending',?)",
         (ident, run, prompt.strip(), dump(payload), digest, now()),
     )
+    from .assistant import event
+    event(c, run, "steer_change", {"id": ident})
     return {"id": ident, "state": "pending"}
 
 
@@ -204,8 +215,8 @@ class Delivery:
         self.inflight = None
         self.after = 0
 
-    def poll(self):
-        if self.inflight or time.monotonic() < self.after:
+    def poll(self, *, force=False):
+        if self.inflight or (not force and time.monotonic() < self.after):
             return
         self.after = time.monotonic() + 0.25
         with db() as c:
@@ -228,6 +239,8 @@ class Delivery:
                 ],
                 "workspace_files": p["workspace_files"],
             }
+            if p.get("deferred_approval"):
+                context["permission_status"] = "Pending action put aside without approval. Follow this update first."
             if p.get("screen") is not None and p["screen"] != self.snapshot.get("screen"):
                 context["current_screen"] = chat_screen.chat_controls.brief(p["screen"])
             if p.get("context"):
@@ -336,6 +349,8 @@ class Delivery:
                     "UPDATE runs SET snapshot=? WHERE id=?",
                     (dump(self.snapshot), self.run),
                 )
+            from .assistant import event
+            event(c, self.run, "steer_change", {"id": ident})
         return True
 
 
@@ -352,6 +367,8 @@ def provider_updates(snapshot, check, *, closing=False):
             merged = merge(snapshot, payload)
             ctx = payload.get("context") or {}
             text = dump({"user_update": chat_context.quoted_request(prompt, payload.get("message_quotes")),
+                         **({"permission_status":"Pending action put aside without approval. Follow this update first."}
+                            if payload.get("deferred_approval") else {}),
                          "attached_files":payload["workspace_files"], "sources":chat_sources.for_model(payload["library_sources"]),
                          "selection":ctx.get("selection"), "anchors":ctx.get("anchors"), "screen":payload.get("screen")})
             pictures = []
@@ -365,7 +382,9 @@ def provider_updates(snapshot, check, *, closing=False):
             snapshot.update(merged)
             c.execute("UPDATE turn_steers SET state='delivered' WHERE id=?", (ident,))
         if updates:
+            from .assistant import event
             c.execute("UPDATE runs SET snapshot=? WHERE id=?", (dump(snapshot), run))
+            event(c, run, "steer_change", {})
         elif closing:
             from .assistant import event
             event(c, run, "turn_closed", {})

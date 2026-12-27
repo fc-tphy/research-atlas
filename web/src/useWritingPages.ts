@@ -8,6 +8,8 @@ import {
   type RefObject,
 } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { flushSync } from "react-dom";
+import { pdfScrollLead, pdfWarmEdge } from "./pdfDocument";
 import { usePdfPinch } from "./usePdfPinch";
 
 const gap = 6;
@@ -85,6 +87,15 @@ export function useWritingPages(
   });
   const previous = useRef<typeof layout>(undefined);
   const selectedTop = useRef<number | undefined>(undefined);
+  // Keep the unrounded page offset across successive splitter frames.
+  // A real scroll or explicit navigation invalidates the stored position.
+  const restoredTop = useRef<number | undefined>(undefined);
+  const travel = useRef(0);
+  const coast = useRef(0);
+  useLayoutEffect(() => () => {
+    window.clearTimeout(coast.current);
+    travel.current = 0;
+  }, [doc, single]);
   const sample = useCallback(
     (requested?: number) => {
       const el = area.current;
@@ -92,12 +103,14 @@ export function useWritingPages(
         return;
       const { tops } = layout;
       const top = el.scrollTop;
+      const anchored = !requested && restoredTop.current === top;
+      if (!anchored) restoredTop.current = undefined;
       if (layout.single) {
         const n = Math.min(
           tops.length,
           Math.max(1, requested ?? scroll.current.page),
         );
-        scroll.current = { page: n, x: el.scrollLeft, y: top };
+        scroll.current = { page: n, x: el.scrollLeft, y: anchored ? scroll.current.y : top };
         selectedTop.current = undefined;
         setSpan((old) =>
           old.page === n && old.first === n - 1 && old.last === n - 1
@@ -108,8 +121,24 @@ export function useWritingPages(
       }
       const start = pageAt(tops, top),
         end = pageAt(tops, top + el.clientHeight - 1);
-      const first = Math.max(0, start - 1),
-        last = Math.min(tops.length - 1, end + 1);
+      const delta = anchored ? 0 : top - (tops[scroll.current.page - 1] + scroll.current.y);
+      if (requested || delta) {
+        const lead = requested ? 0 : pdfScrollLead(delta, el.clientHeight);
+        travel.current = lead ? Math.max(lead, travel.current) : 0;
+        window.clearTimeout(coast.current);
+        if (travel.current) coast.current = window.setTimeout(() => {
+          travel.current = 0;
+          latest.current.sample();
+        }, 300);
+      }
+      const above = top - tops[start];
+      const below = tops[end] + layout.heights[end] + gap - top - el.clientHeight;
+      const heightAt = (i: number) => layout.heights[i] + gap;
+      // Compiled previews always keep one neighbour for source jumps.
+      const first = pdfWarmEdge(start, -1, tops.length, above,
+        Math.max(above + 1, travel.current), pageWidth, heightAt);
+      const last = pdfWarmEdge(end, 1, tops.length, below,
+        Math.max(below + 1, travel.current), pageWidth, heightAt);
       // A jump near the end may clamp several different pages to the same
       // position. Keep the requested number until the reader actually moves.
       if (requested) selectedTop.current = top;
@@ -125,14 +154,15 @@ export function useWritingPages(
               top +
                 Math.min(0.3 * el.clientHeight, layout.heights[start] * 0.45),
             ) + 1);
-      scroll.current = { page: n, x: el.scrollLeft, y: top - tops[n - 1] };
+      scroll.current = { page: n, x: el.scrollLeft,
+        y: anchored && n === scroll.current.page ? scroll.current.y : top - tops[n - 1] };
       setSpan((old) =>
         old.page === n && old.first === first && old.last === last
           ? old
           : { first, last, page: n },
       );
     },
-    [area, layout, pinching],
+    [area, layout, pinching, pageWidth],
   );
 
   // Measure only sheets that enter the render window. If an appendix uses
@@ -144,6 +174,7 @@ export function useWritingPages(
     previous.current = layout;
     if (pinchCommit.current) {
       pinchCommit.current = false;
+      restoredTop.current = undefined;
       el.style.removeProperty("--pdf-pinch");
       sample();
     } else if (!pinching.current) {
@@ -153,9 +184,15 @@ export function useWritingPages(
       // The next page can already be current while its top is below the
       // viewport. A single sheet cannot have a negative local offset.
       const offset = i === page - 1 ? y * scale : 0;
-      el.scrollTop = layout.tops[i] + (single ? Math.max(0, offset) : offset);
+      const within = single ? Math.max(0, offset) : offset;
+      const target = layout.tops[i] + within;
+      el.scrollTop = target;
       el.scrollLeft = x;
       sample(i + 1);
+      if (Math.abs(el.scrollTop - target) <= 1) {
+        restoredTop.current = el.scrollTop;
+        scroll.current.y = within;
+      }
     }
   }, [area, layout, pinching, sample, single]);
 
@@ -173,7 +210,11 @@ export function useWritingPages(
       if (el.clientWidth === latest.current.width) latest.current.sample();
     };
     resize();
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => {
+      // Re-anchor before Chromium presents the new pane width.
+      if (el.clientWidth && el.clientWidth !== latest.current.width) flushSync(resize);
+      else resize();
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, [doc, area]);

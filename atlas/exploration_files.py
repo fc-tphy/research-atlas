@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import exploration as xp, exploration_sources as sources, journal
 from .managed_files import trash as trash_folder
-from .research_explorer import exclusive_rename, identity, stamp
+from .research_explorer import available_name, exclusive_rename, identity, stamp
 from .store import AtlasError, data_dir, now, require, set_setting, setting, sha, uid
 
 TEXT = {".md", ".markdown", ".txt", ".tex", ".ltx", ".bib", ".csv", ".tsv",
@@ -109,13 +109,13 @@ def _attachment_links(root, name, stamp_token):
         if "source_" not in line:
             continue
         line = re.sub(r"\x60[^\x60]*\x60", "", line)
-        ids.update(re.findall(r"\]\(#(?:image|source)/(source_[a-f0-9]{8,20})(?=[)/]|[ \t]*$)", line))
+        ids.update(re.findall(r"\]\(#(image|source)/(source_[a-f0-9]{8,20})(?=[)/]|[ \t]*$)", line))
     return tuple(ids)
 
 
 def _attach_index(view):
     managed = {s["id"] for s in view["sources"] if s.get("file") and not s.get("local")}
-    if not managed:
+    if not view["sources"] and not view.get("citationSources"):
         return
     # Older notes can contain a truncated image ID. Match the preview's
     # unique-prefix rule without changing the Markdown or duplicating files.
@@ -127,7 +127,10 @@ def _attach_index(view):
                 links = _attachment_links(view["path"], note["name"], note["stamp"])
             except (AtlasError, OSError):
                 links = ()
-            for token in links:
+            citations = sorted(token for kind, token in links if kind == "source")
+            if citations:
+                note["citation_ids"] = citations
+            for _, token in links:
                 if token in managed:
                     ids.add(token)
                 elif len(token) < 27:
@@ -409,6 +412,9 @@ def edit(c, p, payload):
         return open_file(c, p, payload)
     name = user_path(p, payload["name"])
     path = resolve(p, name)
+    if op == "import_file" and path.exists():
+        name = Path(name).with_name(available_name(path.parent, path.name)).as_posix()
+        path = resolve(p, name)
     require(not path.exists(), "A file or folder already exists here", 409)
     if op == "folder":
         with xp.directory(path, True):

@@ -356,7 +356,7 @@ def configure(c, mid, s):
     if not s.get("targets"):
         roots, hints, possible = [], [], []
         for n, ref in s["files"].items():
-            if not n.lower().endswith((".tex", ".rnw", ".md", ".markdown", ".ltx")):
+            if not n.lower().endswith((".tex", ".rnw", ".md", ".markdown", ".ltx", ".latex")):
                 continue
             raw = body(c, mid, n, ref["rev"]).decode("utf-8", "replace")
             possible.append(n)
@@ -391,6 +391,8 @@ def configure(c, mid, s):
         targets[0] if targets else None,
     )
     s["active"] = active["id"] if active else ""
+    if s.get("pinned_target") != s["active"]:
+        s["pinned_target"] = ""
     if active and (name := name_for(s, active["resource"])):
         data = {**obj["data"], "entry": name, "engine": active["engine"]}
         if data != obj["data"]:
@@ -410,6 +412,7 @@ def snapshot(c, mid, s, actor, message=""):
             "folders",
             "targets",
             "active",
+            "pinned_target",
             "comments",
             "changes",
             "sources",
@@ -629,17 +632,34 @@ def directory(c, mid, name):
     return path
 
 
-def change_files(c, mid, s, p, *, actor="user"):
+def upload_files(c, mid, s, items):
+    from .research_explorer import available_name
+
+    paths = []
+    reserved = {}
+    for item in items:
+        original = docs.safe_name(item["name"])
+        path = docs.filepath(c, mid, original)
+        taken = reserved.setdefault(research_access.canonical(posixpath.dirname(original)), set())
+        leaf = available_name(path.parent, path.name, taken)
+        name = docs.safe_name(Path(original).with_name(leaf).as_posix())
+        require(name not in s["files"], "File already exists", 409)
+        write_bytes(c, mid, s, name, base64.b64decode(item["data"], validate=True))
+        taken.add(research_access.canonical(leaf))
+        paths.append(name)
+    return paths
+
+
+def change_files(c, mid, s, p, *, actor="user", uploaded=None):
     op = p["op"]
     if op == "mkdir":
         path = directory(c, mid, p["name"])
         require(not path.exists(), "Folder already exists", 409)
         path.mkdir(parents=True)
     elif op == "upload":
-        for item in p["items"]:
-            name = docs.safe_name(item["name"])
-            require(name not in s["files"], "File already exists", 409)
-            write_bytes(c, mid, s, name, base64.b64decode(item["data"], validate=True))
+        paths = upload_files(c, mid, s, p["items"])
+        if uploaded is not None:
+            uploaded.extend(paths)
     else:
         paths = list(dict.fromkeys(p["paths"]))
         require(
@@ -758,6 +778,7 @@ def restore(c, mid, s, old, only=None):
                 path.rmdir()
         for key in ("comments", "changes", "sources", "bindings", "active", "targets"):
             s[key] = old[key]
+        s["pinned_target"] = old.get("pinned_target") or ""
         s["files"] = old["files"]
     elif only not in s["files"]:
         s["files"][only] = files[only]

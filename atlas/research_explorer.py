@@ -246,9 +246,10 @@ def stage(c, pid, key):
     return loc, endpoint(c, pid, loc)
 
 
-def copy_name(folder, source, reserved):
-    name = source.name
-    stem, ext = (name, "") if source.is_dir() else (source.stem, source.suffix)
+def available_name(folder, name, reserved=(), *, directory=False):
+    """Choose a leaf name without colliding with disk or an earlier item in the batch."""
+    leaf = Path(name)
+    stem, ext = (name, "") if directory else (leaf.stem, leaf.suffix)
     index = 1
     while os.path.lexists(folder / name) or access.canonical(name) in reserved:
         # BibTeX may use the job name in \bibdata. Only sanitize generated copies.
@@ -256,6 +257,10 @@ def copy_name(folder, source, reserved):
         name = re.sub(r"\s+", "_", f"{stem}_copy{number}{ext}")
         index += 1
     return name
+
+
+def copy_name(folder, source, reserved):
+    return available_name(folder, source.name, reserved, directory=source.is_dir())
 
 
 def editable_files(source):
@@ -356,26 +361,35 @@ def sources(c, pid, items, *, trash=False):
 
 def import_files(c, pid, key, folder, entries):
     require(isinstance(entries, list) and entries, "请选择文件或文件夹")
+    root = space.path_for(c, pid)
     roots = {}
+    directories = {}
+    reserved = set()
     seen = set()
     total = 0
     for entry in entries:
         require(isinstance(entry, dict), "课题文件路径无效")
         name = access.relative(entry.get("path"))
-        require(name and name not in seen, "位置已存在", 409)
+        require(name, "课题文件路径无效")
         parts = Path(name).parts
         require(
             all(p.casefold() not in space.EXCLUDED_NAMES for p in parts),
             "课题文件路径无效",
         )
-        top = parts[0]
-        target = folder / top
-        root = space.path_for(c, pid)
-        destination = target.relative_to(root).as_posix()
-        space.path_for(c, pid, destination, write=True)
-        require(not os.path.lexists(target), "位置已存在", 409)
-        if top not in roots:
+        # Each explicit root starts a separate drop item. Descendants follow
+        # that root's chosen name, including when two dropped folders match.
+        original = parts[0]
+        top = directories.get(original) if len(parts) > 1 else None
+        if top is None:
+            space.path_for(c, pid, (folder / original).relative_to(root).as_posix(), write=True)
+            directory = len(parts) > 1 or bool(entry.get("directory"))
+            top = available_name(folder, original, reserved, directory=directory)
+            reserved.add(access.canonical(top))
+            if directory:
+                directories[original] = top
             roots[top] = stage(c, pid, key)
+        name = Path(top, *parts[1:]).as_posix()
+        require(name not in seen, "位置已存在", 409)
         loc, base = roots[top]
         path = base.joinpath(*parts[1:])
         if entry.get("directory"):

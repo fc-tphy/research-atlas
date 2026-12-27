@@ -11,10 +11,12 @@ import secrets
 from pathlib import Path
 import threading
 import time
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
 from . import approval_memory as memory, agent_web, native_host, research_locations
+from . import site_auth, site_oauth
 from .network_routes import proxy_for
 from .research_access import folder_key
 from .store import AtlasError, data_dir, db, require, set_setting, setting, uid
@@ -39,6 +41,31 @@ def origin(value):
     return str(url.copy_with(path="/", query=None)).rstrip("/")
 
 
+def _sign_in_address(address, browser):
+    """Separate the manual navigation target from the account's permission key."""
+    require(isinstance(address, str), "Enter a public HTTPS domain")
+    address = address.strip()
+    require(not re.search(r"[\\\x00-\x1f\x7f]", address), "Invalid HTTPS URL")
+    if not re.match(r"^[a-zA-Z][\w+.-]*://", address):
+        address = "https://" + address
+    if not browser:
+        url = agent_web._address(address)
+        require(url.path == "/" and not url.query, "Enter the website address without a path, query or fragment")
+        return origin(url), None
+
+    # Hash routes are valid in a manual login window, not in AI tool requests.
+    try:
+        url = httpx.URL(address)
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise AtlasError("Invalid HTTPS URL") from exc
+    require(url.scheme == "https" and url.host, "Invalid HTTPS URL")
+    fields = (url.query.decode("ascii"), url.fragment.replace("?", "&"))
+    require(not url.userinfo and all(agent_web._safe({key: value}) for field in fields
+                                     for key, value in parse_qsl(field, keep_blank_values=True)),
+            "Do not enter passwords or access tokens in the website address")
+    return origin(url.copy_with(query=None, fragment=None)), url
+
+
 def _binding(c, owner):
     require(isinstance(owner, str) and owner, "Invalid workspace")
     return folder_key(research_locations.binding(c, owner))
@@ -55,14 +82,36 @@ def _client(provider):
     return os.environ.get("ATLAS_" + provider.upper() + "_CLIENT_ID", "").strip()
 
 
-def describe(owner):
+def _remembered(c, owner, rows):
     from .agent_authority import grants
+    accounts = {row["id"]: row["origin"] for row in rows}
+    items = [{k: g[k] for k in ("id", "kind", "access", "target", "scope", "policy") if k in g}
+             for g in grants(c, owner)]
+    items.extend(g for g in memory.summaries(c) if not g.get("account") or g["account"] in accounts)
+    # This is a presentation key only. Never use it to authorize a request.
+    for item in items:
+        kind, target = item["kind"], item["target"]
+        if kind in ("interface", "cli", "git"):
+            continue
+        site = accounts.get(item.get("account")) or SITES.get(kind)
+        if not site:
+            address = target.partition(" / ")[0]
+            try:
+                parsed = urlsplit(address if "://" in address else "https://" + address)
+                if parsed.scheme == "https" and parsed.netloc and "@" not in parsed.netloc:
+                    site = "https://" + parsed.netloc.lower().removesuffix(":443")
+            except ValueError:
+                pass
+        if site:
+            item["site"] = site
+    return items
+
+
+def describe(owner):
     with db() as c:
         key = _binding(c, owner)
         rows = list(_rows(c, owner))
-        remembered = [{k: g[k] for k in ("id", "kind", "access", "target", "scope", "policy") if k in g}
-                      for g in grants(c, owner)]
-        remembered.extend(memory.summaries(c))
+        remembered = _remembered(c, owner, rows)
     for row in rows:
         row["inactive"] = row["scope"] == "project" and row["binding"] != key
         if row["storage"] == "session" and (data_dir(), row["id"]) not in _session:
@@ -70,7 +119,9 @@ def describe(owner):
         if row["storage"] != "session" and not native_host.available():
             row["state"] = "desktop"
     return {"accounts": rows, "remembered": remembered, "desktop": native_host.available(),
-            "device": {k: bool(_client(k)) for k in FORGES}}
+            "device": {k: bool(_client(k)) for k in FORGES},
+            "presets": site_auth.PRESETS,
+            "oauth": {k: bool(site_oauth.config(k)[0]) for k in site_oauth.ISSUERS}}
 
 
 def _native(row, op, **kwargs):
@@ -200,6 +251,31 @@ def _duration(value):
     return int(value)
 
 
+def _begin_browser_oauth(row, p, previous):
+    url, pending = site_oauth.begin(row, p, previous)
+    ticket = secrets.token_urlsafe(24)
+    key = (data_dir(), ticket)
+    def expire():
+        with _lock:
+            _pending.pop(key, None)
+    with _lock:
+        _pending[key] = pending
+        timer = threading.Timer(site_oauth.LIFETIME, expire)
+        timer.daemon = True
+        pending["timer"] = timer
+        timer.start()
+        threading.Thread(target=pending["callback"].listen, args=(pending["end"],),
+                         name="atlas-oauth", daemon=True).start()
+    return {"ticket": ticket, "url": url, "after": 1, "expires": site_oauth.LIFETIME}
+
+
+def _finish(key):
+    pending = _pending.pop(key, None)
+    if pending and "callback" in pending:
+        pending["callback"].done.set()
+        pending["timer"].cancel()
+
+
 def _begin(row, p, previous):
     provider = row["provider"]
     client = _client(provider) or p.get("client")
@@ -223,7 +299,7 @@ def _begin(row, p, previous):
     with _lock:
         for k in list(_pending):
             if _pending[k]["end"] <= now:
-                del _pending[k]
+                _finish(k)
         _pending[(data_dir(), ticket)] = dict(row=row, previous=previous, client=client, code=result["device_code"],
                                              end=now+expiry, interval=interval, retry=now+interval)
     return {"ticket": ticket, "code": result["user_code"], "url": result["verification_uri"],
@@ -239,15 +315,20 @@ def _poll(p):
             return {}
         require(pending and pending["row"]["owner"] == p.get("owner"), "Sign-in expired. Please try again.", 409)
         if p["op"] == "cancel" or time.monotonic() >= pending["end"]:
-            del _pending[key]
+            _finish(key)
             require(p["op"] == "cancel", "Sign-in expired. Please try again.", 409)
             return {}
-        if pending.get("checking") or pending["retry"] > time.monotonic():
+        if pending.get("checking") or pending["retry"] > time.monotonic() or (
+                "callback" in pending and not pending["callback"].done.is_set()):
             return {"after": pending["interval"]}
         pending["checking"] = True
     row, client = pending["row"], pending["client"]
     keep = False
     try:
+        if "callback" in pending:
+            result = site_oauth.exchange(pending, _remote)
+            return _connect(row, result["access_token"], pending["previous"],
+                            {**pending["private"], **_oauth(result, client)}, key)
         result = _remote(row["origin"] + FORGES[row["provider"]][3], form={
             "client_id": client, "device_code": pending["code"],
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
@@ -265,7 +346,7 @@ def _poll(p):
     finally:
         with _lock:
             if not keep:
-                _pending.pop(key, None)
+                _finish(key)
 
 
 def _oauth(result, client):
@@ -273,8 +354,29 @@ def _oauth(result, client):
             "expires": time.time() + _duration(result["expires_in"]) if result.get("expires_in") else None}
 
 
+def _forget_actions(owner, ids):
+    from .agent_authority import revoke
+    require(isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids), "Select permissions")
+    selected = set(ids)
+    with db(True) as c:
+        _binding(c, owner)
+        visible = _remembered(c, owner, _rows(c, owner))
+        matches = [g for g in visible if g["id"] in selected and g.get("policy", "allow") == "allow"]
+        require(len(matches) == len(selected), "Permissions changed. Review the current list.", 409)
+        require(len({g.get("site") or (g["kind"], g["target"]) for g in matches}) == 1,
+                "Select permissions for a single site")
+        memory.forget(c, ids=selected)
+        for ident in selected:
+            if not ident.startswith("consent_"):
+                revoke(c, ident)
+    return {"removed": len(selected)}
+
+
 def manage(p):
     op, owner = p.get("op"), p.get("owner")
+    login_url = None
+    if op == "forget":
+        return _forget_actions(owner, p.get("ids"))
     if op in ("poll", "cancel"):
         return _poll(p)
     with db() as c:
@@ -282,17 +384,17 @@ def manage(p):
         previous = next((r for r in _rows(c, owner) if r["id"] == p.get("id")), None)
     if op == "add":
         provider, method = p.get("provider"), p.get("method")
-        require(provider in (*SITES, "site") and method in ("browser", "device", "token"), "Unknown sign-in method")
+        preset_id = p.get("preset") or ""
+        require(isinstance(preset_id, str) and (not preset_id or
+                (provider == "site" and preset_id in site_auth.PRESETS)), "Unknown service")
+        preset = site_auth.PRESETS.get(preset_id, {})
+        require(provider in (*SITES, "site") and method in ("browser", "device", "token", "oauth"), "Unknown sign-in method")
+        if preset or method == "oauth":
+            require(preset and method == ("oauth" if preset.get("issuer") else "token"), "Invalid service method")
         require(method != "device" or provider in FORGES, "Unsupported sign-in method")
         require(provider != "overleaf" or method == "browser", "Use the Overleaf website")
-        address = SITES.get(provider) or p.get("origin")
-        require(isinstance(address, str), "Enter a public HTTPS domain")
-        address = address.strip()
-        if "://" not in address:
-            address = "https://" + address
-        base = origin(address)
-        require(agent_web._address(address).path == "/" and not agent_web._address(address).query,
-                "Enter the website address without a path, query or fragment")
+        address = SITES.get(provider) or preset.get("origin") or p.get("origin")
+        base, login_url = _sign_in_address(address, provider == "site" and method == "browser")
         require(provider != "site" or method == "browser" or base not in
                 ("https://api.github.com", SITES["github"], SITES["gitlab"]), "Use the GitHub or GitLab connection")
         auth = "bearer"
@@ -300,11 +402,23 @@ def manage(p):
             if provider == "gitlab":
                 auth = "private-token"
             elif provider == "site":
-                auth = p.get("auth", "bearer")
-                require(auth in ("bearer", "private-token", "x-api-key"), "Invalid authentication method")
+                auth = preset.get("auth") or p.get("auth", "bearer")
+                require(auth in site_auth.FORMATS, "Invalid authentication method")
         row = dict(owner=owner, binding=key, origin=base, id=uid("account"), provider=provider,
                    method=method, auth=auth, storage=("browser" if method == "browser" else
                    "keychain" if native_host.available() else "session"), state="login")
+        if preset:
+            row["preset"] = preset_id
+        # A custom category is a display hint only. Origin, scope and the
+        # credential slot remain identical to an ordinary website account.
+        category = p.get("category")
+        if category is not None:
+            require(provider == "site" and not preset and category in ("research", "cloud"),
+                    "Unknown service")
+            row["category"] = category
+        if login_url and login_url.path != "/":
+            # Keep the escaped path for reconnects. Query and hash may be transient.
+            row["login_path"] = login_url.copy_with(query=None).raw_path.decode("ascii")
         _options(row, p)
         with db() as c:
             _check(c, row)
@@ -325,8 +439,14 @@ def manage(p):
         require(row["state"] != "disabled", "Finish disconnecting this account first.", 409)
         require(row["scope"] == "permanent" or row["binding"] == key, "Workspace changed. Reconnect this account.", 409)
         if op == "edit":
-            row.update(owner=owner, binding=key)
             _options(row, p)
+            # A label change does not replace the sign-in or its permissions.
+            if row == {**previous, "label": row["label"]}:
+                with db(True) as c:
+                    _check(c, row, previous)
+                    set_setting(c, PREFIX + row["id"], row)
+                return {"id": row["id"], "state": row["state"]}
+            row.update(owner=owner, binding=key)
             return _save(row, previous)
         require(op == "reconnect" or (op == "confirm" and row["method"] == "browser"),
                 "Unknown account action")
@@ -346,7 +466,11 @@ def manage(p):
         row.update(state="login")
         result = _save(row, previous)
         try:
-            _native(row, "login")
+            if row["provider"] == "site":
+                target = str(login_url) if login_url else row["origin"] + row.get("login_path", "/")
+                _native(row, "login", loginUrl=target)
+            else:
+                _native(row, "login")
         except AtlasError:
             if not previous:
                 with db(True) as c:
@@ -355,10 +479,13 @@ def manage(p):
         return result
     if row["method"] == "device":
         return _begin(row, p, previous)
-    return _connect(row, p.get("token"), previous)
+    if row["method"] == "oauth":
+        return _begin_browser_oauth(row, p, previous)
+    options = site_auth.options(row["auth"], site_auth.PRESETS.get(row.get("preset"), p))
+    return _connect(row, p.get("token"), previous, {"options": options} if options else None)
 
 
-BROWSER_CONTROLS = ("click", "fill", "append", "select", "hover", "press", "scroll", "drag", "canvas", "upload", "download")
+BROWSER_CONTROLS = (*memory.SITE_CONTROLS, "upload", "download")
 
 
 def browser_plan(action, data):
@@ -491,7 +618,7 @@ def available(c, snapshot):
     research_locations.snapshot_binding(c, snapshot)
     rows = _active(c, research_locations.owner(snapshot), snapshot.get("access_key", ""))
     return {"status": "ok", "sites": [
-        {k: row[k] for k in ("origin", "provider", "method", "state", "policy", "remember_read") if k in row}
+        {k: row[k] for k in ("origin", "provider", "method", "state", "policy", "remember_read", "preset", "scopes") if k in row}
         for row in rows.values() if row["policy"] != "block"]}
 
 
@@ -653,15 +780,30 @@ def credential(c, req, approval):
         valid(value and value.get("token"))
         if value.get("expires") and value["expires"] <= time.time() + 60:
             valid(value.get("refresh"))
-            response = _remote(row["origin"] + FORGES[row["provider"]][3], form={
-                "grant_type": "refresh_token", "refresh_token": value["refresh"], "client_id": value["client"]})
+            form = {"grant_type": "refresh_token", "refresh_token": value["refresh"], "client_id": value["client"]}
+            if row["method"] == "oauth":
+                endpoint = site_oauth.ISSUERS[site_oauth.issuer_for(row)][1]
+                if value.get("client_secret"):
+                    form["client_secret"] = value["client_secret"]
+            else:
+                endpoint = row["origin"] + FORGES[row["provider"]][3]
+            response = _remote(endpoint, form=form)
+            if response.get("error") in ("temporarily_unavailable", "server_error"):
+                raise AtlasError("Sign-in service unavailable. Try again later.", 503)
             valid(response.get("access_token"))
-            value = {"token": response["access_token"], **_oauth(response, value["client"])}
+            if row["method"] == "oauth":
+                valid(response.get("expires_in") and str(response.get("token_type", "Bearer")).lower() == "bearer"
+                      and site_oauth.granted(row, response))
+            from .agent_authority import _validate_token
+            _validate_token(response["access_token"])
+            value = {**value, **_oauth(response, value["client"]), "token": response["access_token"],
+                     "refresh": response.get("refresh_token") or value["refresh"]}
             _secret(row, "store", value)
     if req["kind"] == "git":
         return {"auth": "git-token", "secret": value["token"],
                 "username": "x-access-token" if row["provider"] == "github" else "oauth2"}
-    return {"auth": row["auth"], "secret": value["token"]}
+    return {"auth": row["auth"], "secret": value["token"],
+            **({"options": value["options"]} if value.get("options") else {})}
 
 
 def browser_request(c, run, ident):

@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree as ET
 from pypdf import PdfReader
 from pypdf.errors import LimitReachedError, PdfReadError
-from . import pdf_navigation
+from . import pdf_input, pdf_navigation
 from .store import dump, require, passage, remove_passage, sha, data_path
 
 VERSION = "atlas-structure-2"
@@ -314,21 +314,35 @@ class Markup(HTMLParser):
             self.headings[-1]["title"] += data
 
 
+def asset_sections(a, check=None):
+    from . import library
+
+    options = {"check": check} if check else {}
+    if kind(a["filename"]) == "pdf":
+        with library.verified_asset_path(a).open("rb") as stream:
+            return sections(a, stream, **options)
+    return sections(a, library.asset_bytes(a), **options)
+
+
+def pdf_section(i, page):
+    try:
+        body, coordinates = pdf_navigation.page_text(page)
+    except (PdfReadError, LimitReachedError, UnicodeError, KeyError, ValueError, IndexError, TypeError):
+        # Keep the page number and let local OCR recover it independently of its neighbours.
+        body, coordinates = "", {"reader_lines": [], "internal_links": 0, "needs_ocr": True, "weak_text": True}
+    return {"key": str(i), "title": f"Page {i + 1}", "body": body,
+            "data": {"format": "pdf", "page": i, **coordinates}}
+
+
 def sections(a, raw, check=None):
     fmt = kind(a["filename"])
     if fmt == "pdf":
-        doc = PdfReader(io.BytesIO(raw))
         parts = []
-        for i, page in enumerate(doc.pages):
-            if check:
-                check()
-            try:
-                body, coordinates = pdf_navigation.page_text(page)
-            except (PdfReadError, LimitReachedError, UnicodeError, KeyError, ValueError, IndexError, TypeError):
-                # Keep the page number and let local OCR recover it independently of its neighbours.
-                body, coordinates = "", {"reader_lines": [], "internal_links": 0, "needs_ocr": True, "weak_text": True}
-            parts.append({"key": str(i), "title": f"Page {i + 1}", "body": body,
-                          "data": {"format": fmt, "page": i, **coordinates}})
+        with PdfReader(pdf_input.reader_input(raw)) as doc:
+            for i, page in enumerate(doc.pages):
+                if check:
+                    check()
+                parts.append(pdf_section(i, page))
         return parts
     if fmt in ("epub", "html"):
         parts = (

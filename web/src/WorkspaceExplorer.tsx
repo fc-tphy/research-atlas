@@ -45,9 +45,11 @@ export function fileCommands(
       | "open"
       | "side"
       | "share"
+      | "download"
       | "chat"
       | "file"
       | "folder"
+      | "upload"
       | "cut"
       | "copy"
       | "paste"
@@ -57,33 +59,38 @@ export function fileCommands(
       | "trash"
       | "path"
       | "relative"
+      | "name"
+      | "duplicate"
       | "reveal",
       () => void
     >
   >,
   count = 1,
+  extra: EntryAction[] = [],
 ): EntryAction[] {
-  const labels = {
-    open: "打开",
-    side: "在新窗口打开",
-    chat: "发送到 AI 对话",
-    share: shareLabel(count),
-    file: "新建文件",
-    folder: "新建文件夹",
-    cut: "剪切",
-    copy: "复制",
-    paste: "粘贴",
-    moveTo: "移动到…",
-    copyTo: "复制到…",
-    rename: "重命名",
-    trash: "删除…",
-    path: "复制路径",
-    relative: "复制相对路径",
-    reveal: "在文件夹中显示",
-  };
-  return (Object.keys(labels) as (keyof typeof labels)[])
-    .filter((key) => cmd[key])
-    .map((key) => ({ label: t(labels[key]), navigation: key === "open" || key === "side", run: cmd[key] }));
+  const groups: ([keyof typeof cmd, string][] | "extra")[] = [
+    [["open", "打开"], ["side", "在新窗口打开"]],
+    [["chat", "发送到 AI 对话"], ["share", shareLabel(count)], ["download", "下载"]],
+    [["file", "新建文件"], ["folder", "新建文件夹"], ["upload", "上传"]],
+    [["cut", "剪切"], ["copy", "复制"], ["paste", "粘贴"], ["duplicate", "创建副本"], ["copyTo", "复制到…"], ["moveTo", "移动到…"]],
+    [["name", "复制名称"], ["path", "复制路径"], ["relative", "复制相对路径"], ["reveal", "在文件夹中显示"]],
+    "extra",
+    [["rename", "重命名"], ["trash", "删除…"]],
+  ];
+  const actions: EntryAction[] = [];
+  for (const group of groups) {
+    let divider = actions.length > 0;
+    if (group === "extra") {
+      if (extra.length) actions.push({ ...extra[0], divider }, ...extra.slice(1));
+      continue;
+    }
+    for (const [key, label] of group) {
+      if (!cmd[key]) continue;
+      actions.push({ label: t(label), navigation: key === "open" || key === "side", divider, run: cmd[key] });
+      divider = false;
+    }
+  }
+  return actions;
 }
 export type Destination = {
   anchor: ReturnType<typeof atButton>;
@@ -306,6 +313,7 @@ export function ExplorerRow({
   icon,
   children,
   className = "",
+  onClick,
   onDoubleClick,
   ...props
 }: RowProps) {
@@ -334,8 +342,12 @@ export function ExplorerRow({
       data-name-row
       data-tree-name
       className={"workspace-tree-row rs-tree-row " + className}
+      onClick={(e) => {
+        // A double-click selects once. Its second click must not undo a range or toggle.
+        if (e.detail < 2) onClick?.(e);
+      }}
       onDoubleClick={(e) => {
-        if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onDoubleClick?.(e);
+        if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) onDoubleClick?.(e);
       }}
     >
       {expanded !== undefined ? (
@@ -478,6 +490,7 @@ type ProjectTreeProps = {
   open: (path: string, side: boolean) => void;
   reveal: (path: string) => void;
   share: (paths: string[]) => void;
+  download?: (path: string) => void;
   openRoot: () => void;
   refresh: () => void;
   upload: (files: File[], dir: string) => void;
@@ -647,11 +660,11 @@ export function ProjectFileTree(props: ProjectTreeProps) {
     },
   );
   const recent = { label: t("最近删除…"), run: () => showHistory(true) };
-  const actions = [
+  const treeActions = (destinationPath: string) => [
     ...common,
     recent,
     { label: t("打开当前文件夹"), run: openRoot },
-    { label: t("上传"), run: () => chooseUpload(target) },
+    { label: t("上传"), run: () => chooseUpload(destinationPath) },
     ...(more || []).map((action) => ({
       ...action,
       run: () => {
@@ -723,12 +736,15 @@ export function ProjectFileTree(props: ProjectTreeProps) {
     const origin = e.currentTarget as HTMLElement;
     const names = itemsFor(n),
       single = names.length === 1;
-    if (!selectedPaths.has(n)) select(n ? [n] : []);
-    const anchor = destinationAnchor(e as React.MouseEvent<HTMLElement>);
+    if (!selectedPaths.has(n)) {
+      anchor.current = n;
+      select(n ? [n] : []);
+    }
+    const here = destinationAnchor(e as React.MouseEvent<HTMLElement>);
     const chooseDest = (op: Clip["action"]) => () => {
       const data = operation(op, names);
       pickDestination({
-        anchor,
+        anchor: here,
         operation: op,
         paths: names,
         run: (where, rewrite) => transfer(data, where, rewrite),
@@ -745,15 +761,22 @@ export function ProjectFileTree(props: ProjectTreeProps) {
       share: names.length && names.every(path => !directory.has(path) && !bundles?.has(path))
         ? () => props.share(names)
         : undefined,
+      download: n && file && !virtual && props.download ? () => props.download(n) : undefined,
       file: () => start(false, n),
       folder: () => start(true, n),
+      upload: n && single && directory.has(n) && !virtual ? () => chooseUpload(n) : undefined,
       cut: n ? () => setClip(operation("move", names)) : undefined,
       copy: n ? () => setClip(operation("copy", names)) : undefined,
+      duplicate: n && names.every(p => !bundles?.has(p) && parent(p) === parent(n))
+        ? () => transfer(operation("copy", names), parent(n)) : undefined,
+      name: n && !virtual ? () => void navigator.clipboard.writeText(
+        names.map(p => p.split("/").pop()).join("\n"),
+      ).catch(e => warn(e.message)) : undefined,
       paste: clip ? () => transfer(clip, folder(n)) : undefined,
       moveTo: n ? chooseDest("move") : undefined,
       copyTo: n ? chooseDest("copy") : undefined,
       rename: !n
-        ? () => props.renameRoot(anchor)
+        ? () => props.renameRoot(here)
         : single
           ? () => beginRename(n)
           : undefined,
@@ -761,10 +784,7 @@ export function ProjectFileTree(props: ProjectTreeProps) {
       path: () => copyPaths(names, true),
       relative: () => copyPaths(names, false),
       reveal: single || !n ? () => reveal(virtual ? parent(n) : n) : undefined,
-    }, names.length);
-    if (!n) entries.push(...actions);
-    if (n && single && !bundles?.has(n))
-      entries.push(...(fileActions?.(n, origin) || []));
+    }, names.length, !n ? treeActions("") : single && !virtual ? fileActions?.(n, origin) : []);
     const r = origin.getBoundingClientRect();
     const pointer = "clientX" in e && (e.clientX || e.clientY);
     desk.setMenu({
@@ -956,14 +976,17 @@ export function ProjectFileTree(props: ProjectTreeProps) {
     );
   }
   const handlers: TreeHandlers = {
-    toggle(n) { select(n ? [n] : []); toggle(n); },
+    toggle(n) { anchor.current = n; select(n ? [n] : []); toggle(n); },
     pick,
     open(n) { if (directory.has(n)) toggle(n); else open(n, false); },
     key: keyDown,
     menu,
     start(e, n, name) {
       const names = itemsFor(n);
-      if (!selectedPaths.has(n)) select([n]);
+      if (!selectedPaths.has(n)) {
+        anchor.current = n;
+        select([n]);
+      }
       moving.current = operation("move", names);
       treeDragImage(e, name, names.length);
       e.dataTransfer.effectAllowed = "copyMove";
@@ -1041,7 +1064,7 @@ export function ProjectFileTree(props: ProjectTreeProps) {
       )}
       <ExplorerHeader
         create={(dir) => start(dir)}
-        actions={actions}
+        actions={treeActions(target)}
       />
       <input
         ref={uploading}
@@ -1079,7 +1102,7 @@ export function ProjectFileTree(props: ProjectTreeProps) {
           }
         }}
         onClick={(e) => {
-          if (e.currentTarget === e.target) select([]);
+          if (e.currentTarget === e.target) pick("", e);
         }}
         onContextMenu={(e) => {
           if (e.currentTarget === e.target) menu(e, "");

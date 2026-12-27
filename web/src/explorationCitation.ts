@@ -10,6 +10,8 @@ import { syntaxTree } from "@codemirror/language";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { sourceLabel, sourceLocation } from "./noteCitation";
 import { fileURL, tr } from "./ExplorationCommon";
+import type { Row } from "./shared";
+import { citationsIn, inCode } from "./explorationReferences";
 import { notePdf } from "./notePdf";
 
 function bounds(rects: number[][]) {
@@ -78,7 +80,7 @@ export function citationMarkdown(src, pick, kind?: string) {
 
 // Both the Markdown preview and the live editor use the original document.
 // A plain text link remains usable if the original has become unavailable.
-export function showReference(link: HTMLAnchorElement, base: string) {
+export function showReference(link: HTMLAnchorElement, base: string, names: Record<string, string> = {}) {
   const hash = link.getAttribute("href") || "";
   const [, id, encoded] = hash.split("/");
   if (!/^source_[a-f0-9]+$/.test(id) || !encoded) return;
@@ -88,10 +90,12 @@ export function showReference(link: HTMLAnchorElement, base: string) {
   } catch {
     return;
   }
-  const title = link.textContent;
+  const title = link.dataset.originalLabel ?? link.textContent;
+  link.dataset.originalLabel = title;
   link.classList.add("ex-reference");
-  link.title = title;
-  link.textContent = sourceLocation(title)?.short || title;
+  const prefix = names[id] && sourceLocation(title) ? names[id] + " · " : "";
+  link.title = prefix + title;
+  link.textContent = prefix + (sourceLocation(title)?.short || title);
   const box = point?.rects?.[0];
   if (
     point?.location !== "region" ||
@@ -133,15 +137,6 @@ function imageMatches(text: string, ids: string[]) {
   });
 }
 
-function inCode(tree: ReturnType<typeof syntaxTree>, pos: number) {
-  let node = tree.resolveInner(pos, 1);
-  while (node.parent) {
-    if (/^(InlineCode|FencedCode|CodeBlock|HTMLBlock)$/.test(node.name))
-      return true;
-    node = node.parent;
-  }
-  return false;
-}
 export function previewImages(text: string, ids: string[]) {
   // Rendering never writes a repair into a user's file, including code samples.
   let body = text;
@@ -254,6 +249,7 @@ class SourceWidget extends WidgetType {
     readonly base: string,
     readonly label: string,
     readonly hash: string,
+    readonly names: Record<string, string>,
     readonly raw: string,
     readonly open: (hash: string) => void,
   ) {
@@ -262,6 +258,7 @@ class SourceWidget extends WidgetType {
   eq(other: SourceWidget) {
     return (
       other.hash === this.hash &&
+      other.names[this.hash.split("/")[1]] === this.names[this.hash.split("/")[1]] &&
       other.label === this.label &&
       other.base === this.base
     );
@@ -275,7 +272,7 @@ class SourceWidget extends WidgetType {
       e.preventDefault();
       this.open(this.hash);
     });
-    const dispose = showReference(link, this.base);
+    const dispose = showReference(link, this.base, this.names);
     if (dispose) {
       const box = document.createElement("span");
       box.className = "ex-crop";
@@ -296,6 +293,7 @@ export function sourceLinks(
   base: string,
   open: (hash: string) => void,
   images: string[],
+  names: Record<string, string> = {},
 ) {
   function build(state: EditorState) {
     const items: Range<Decoration>[] = [];
@@ -312,17 +310,11 @@ export function sourceLinks(
         ),
       );
     }
-    const pattern = /\[([^\]\n]+)\]\((#source\/source_[a-f0-9]+\/[^\s)]+)\)/g;
-    for (const match of text.matchAll(pattern)) {
-      if (inCode(tree, match.index)) continue;
-      const widget = new SourceWidget(base, match[1], match[2], match[0], open);
-      const block = state.doc.lineAt(match.index).text === match[0];
-      items.push(
-        Decoration.replace({ widget, block }).range(
-          match.index,
-          match.index + match[0].length,
-        ),
-      );
+    for (const { label, hash, from } of citationsIn(text, tree)) {
+      const raw = "[" + label + "](" + hash + ")";
+      const widget = new SourceWidget(base, label, hash, names, raw, open);
+      const block = state.doc.lineAt(from).text === raw;
+      items.push(Decoration.replace({ widget, block }).range(from, from + raw.length));
     }
     return Decoration.set(items, true);
   }

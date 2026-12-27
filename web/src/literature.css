@@ -154,7 +154,7 @@
 }
 .dir-panel {
   container: directory / inline-size;
-  width: min(var(--left-width), 38%);
+  width: clamp(150px, var(--left-width), var(--left-limit, 38%));
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -199,10 +199,81 @@
 }
 .original-file-list li {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.attachment-manager { min-width: 0; margin-block: 6px; }
+.attachment-manager input[hidden] { display: none; }
+.attachment-work {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-manager .original-file-list {
+  margin: 4px 0 12px;
+  max-height: min(40vh, 360px);
+  overflow-y: auto;
+}
+.attachment-drop {
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: 14px 8px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.attachment-manager.dragging .attachment-drop {
+  border-color: var(--green);
+  background: var(--mint);
+  color: var(--green);
+}
+.attachment-actions, .attachment-chooser label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.attachment-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.attachment-chooser .attachment-actions { justify-content: flex-end; }
+.attachment-chooser .attachment-actions:first-child { justify-content: flex-start; }
+.attachment-candidates {
+  max-height: min(32vh, 270px);
+  overflow: auto;
+  margin-block: 6px 12px;
+  padding-block: 4px;
+  border-block: 1px solid var(--line);
+}
+.attachment-chooser label { padding: 5px; cursor: pointer; }
+.attachment-chooser label:hover { background: var(--mint); }
+.attachment-chooser input[type="checkbox"] { flex: none; width: auto; }
+.attachment-candidates span { overflow-wrap: anywhere; min-width: 0; }
+.original-file-list li > input, .attachment-open {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.attachment-open {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-block: 6px;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 4px;
+  border-radius: 5px;
 }
+.attachment-open svg { flex: none; }
+.attachment-open:not(:disabled):hover { background: var(--mint); }
+.attachment-open small { display: block; color: var(--muted); }
+.attachment-open strong { color: var(--danger); }
+.original-file-list li > small { flex-basis: 100%; color: var(--muted); }
 .original-file-list li span {
   flex: 1;
   min-width: 0;
@@ -306,16 +377,16 @@
   padding-top: 9px;
 }
 .desk-divider {
+  position: relative;
   width: 4px;
   flex-shrink: 0;
-  cursor: col-resize;
   background: var(--line);
   border-inline: 1px solid var(--surface);
-  touch-action: none;
 }
-.desk-divider:hover,
-.desk-divider:focus-visible {
-  background: var(--green);
+.desk-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
 }
 .desk-main,
 .desk-center {
@@ -430,7 +501,7 @@
   place-items: center;
 }
 .desk-ai {
-  width: min(var(--right-width), 44%);
+  width: clamp(240px, var(--right-width), var(--right-limit, 100%));
   min-width: 0;
   background: var(--surface);
   display: flex;

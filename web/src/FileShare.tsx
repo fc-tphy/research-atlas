@@ -121,6 +121,14 @@ async function download(item: Download) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+export function downloadProjectFile(source: Extract<SavedFile, { path: string }>) {
+  return download({
+    source,
+    name: source.path.split("/").pop()!,
+    type: "application/octet-stream",
+  });
+}
+
 export function FileShare({ onError }: { onError: (message: string) => void }) {
   const [dialog, show] = useState<Dialog>();
   const busy = useRef(false);

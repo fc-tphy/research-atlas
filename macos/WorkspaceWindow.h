@@ -130,6 +130,12 @@ static void AtlasPlaceSiteWindow(NSWindow *window, NSWindow *anchor) {
                 } else if (event.type == NSEventTypeLeftMouseDown) {
                     [owner stopMove:nil];
                     if (event.locationInWindow.y >= NSMaxY(w.contentLayoutRect) && owner.canFill) {
+                        // Title-bar controls must not begin a drag or trigger double-click zoom.
+                        for (NSTitlebarAccessoryViewController *accessory in w.titlebarAccessoryViewControllers) {
+                            NSView *view = accessory.view;
+                            if (view.window == w && NSPointInRect([view convertPoint:event.locationInWindow fromView:nil], view.bounds))
+                                return event;
+                        }
                         // AppKit's default zoom selects the screen with most of the
                         // window. A second click after dragging belongs to the
                         // display under the pointer, even before didChangeScreen.

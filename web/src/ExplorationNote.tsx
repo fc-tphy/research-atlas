@@ -1,3 +1,4 @@
+import { visiblePoll } from "./visiblePoll";
 import React, {
   useState,
   useEffect,
@@ -6,6 +7,8 @@ import React, {
   useImperativeHandle,
   forwardRef,
 } from "react";
+import { SourcePicker } from "./ExplorationSources";
+import { useDesk } from "./workspaceUI";
 import { useEditorMenu } from "./EditorMenu";
 import CodeMirror from "@uiw/react-codemirror";
 import { EditorView } from "@codemirror/view";
@@ -19,8 +22,10 @@ import {
   Italic,
   Link2,
   MoreHorizontal,
-  BookOpen,
-  Paperclip,
+  Highlighter,
+  Quote,
+  Send,
+  Table2,
   FilePenLine,
   Eye,
   Sigma,
@@ -29,8 +34,10 @@ import {
   FolderOpen,
 } from "lucide-react";
 import { MarkdownBody, scrollToHeading } from "./FileMarkdown";
+import { MarkdownViewport } from "./markdownViewport";
 import { atButton, Nearby } from "./Nearby";
 import { PaneClose } from "./WorkspacePanes";
+import { citationsIn, sourceNames } from "./explorationReferences";
 import {
   previewImages,
   showReference,
@@ -53,7 +60,7 @@ const extensions = [
   EditorView.lineWrapping,
   EditorView.contentAttributes.of({ spellcheck: "false" }),
 ];
-export function Preview({ base, text, onLink, images }: any) {
+export function Preview({ base, text, onLink, images, names }: any) {
   const allowedImages = useMemo(
     () => (images == null ? null : new Set(images.split("|"))),
     [images],
@@ -68,10 +75,10 @@ export function Preview({ base, text, onLink, images }: any) {
       preview.current.querySelectorAll<HTMLAnchorElement>(
         'a[href^="#source/"]',
       ),
-      (a) => showReference(a, base),
+      (a) => showReference(a, base, names),
     );
     return () => disposers.forEach((d) => d?.());
-  }, [base, rendered]);
+  }, [base, rendered, names]);
   return (
     <div
       ref={preview}
@@ -115,6 +122,7 @@ export function Preview({ base, text, onLink, images }: any) {
     >
       <MarkdownBody
         text={rendered}
+        highlights
         imageSource={(path) =>
           /^#image\/source_[0-9a-f]+$/.test(path) &&
           (!allowedImages || allowedImages.has(path.slice(7)))
@@ -255,13 +263,17 @@ export function NoteSession({
         persist();
         if (mounted.current) reload().catch(showError);
       })
-      .catch((e) => {
+      .catch(async (e) => {
+        // Keep the draft blocked until the user has compared both versions.
+        // Some 409 responses omit the disk copy. A normal poll would skip it
+        // while saving.current still holds this request.
         if (e.status === 409) {
-          if (e.data?.context?.text != null) compare(e.data.context);
-          else
-            api(base + "/notes/" + id)
-              .then(compare)
-              .catch(showError);
+          const other = e.data?.context?.text != null ? e.data.context
+            : await api(base + "/notes/" + id).catch(() => null);
+          if (other && mounted.current) {
+            compare(other);
+            throw e;
+          }
         }
         S("dirty");
         showError(e);
@@ -280,9 +292,9 @@ export function NoteSession({
     text.current = value;
     V(value);
     persist();
-    S(dirty() ? "dirty" : "saved");
+    S(blocked.current ? "conflict" : dirty() ? "dirty" : "saved");
     changed();
-    schedule();
+    if (!blocked.current) schedule();
   }
   React.useLayoutEffect(() => {
     if (!key) return;
@@ -290,14 +302,10 @@ export function NoteSession({
     const focus = () => load().catch(showError);
     load(prepared.current).catch(showError);
     prepared.current = null;
-    window.addEventListener("focus", focus);
-    const periodic = window.setInterval(() => {
-      if (document.visibilityState === "visible") focus();
-    }, 6000);
+    const stop = visiblePoll(focus, 6000, { focus: true });
     return () => {
       mounted.current = false;
-      window.removeEventListener("focus", focus);
-      clearInterval(periodic);
+      stop();
       clearTimeout(timer.current);
       flush().catch(() => {});
     };
@@ -308,8 +316,10 @@ export function NoteSession({
     loadedRev.current = rev;
   }, [rev]);
 
+  const citations = useMemo(() => citationsIn(value || ""), [value]);
   React.useLayoutEffect(() => {
     const model = {
+      citations,
       row,
       value,
       err,
@@ -356,7 +366,7 @@ function NoteFormatting({ children }: { children: React.ReactNode }) {
       </Icon>
       {anchor ? (
         <Nearby anchor={anchor} close={close} label={label} className="ex-format-pop">
-          <div className="ex-format-tools" onClick={close}>{children}</div>
+          <div className="ex-format-tools" onChange={close} onClick={e => { if ((e.target as Element).closest("button")) close(); }}>{children}</div>
         </Nearby>
       ) : (
         <div className="ex-format-tools">{children}</div>
@@ -375,13 +385,12 @@ export const NotePad = forwardRef(function NotePad(
     slot,
     close,
     reload,
-    openSource,
+    picker,
     onLink,
     popup,
     menu,
     changed,
     anchor,
-    companionTools,
   }: any,
   ref,
 ) {
@@ -410,6 +419,7 @@ export const NotePad = forwardRef(function NotePad(
     );
   });
   const editor = useRef<EditorView | null>(null),
+    resolution = useRef<HTMLDetailsElement>(null),
     scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLInputElement>(null);
   const openRef = useRef(onLink);
@@ -426,18 +436,30 @@ export const NotePad = forwardRef(function NotePad(
   }, [view.sources, view.citationSources]);
   const meta = view.notes.find((n) => n.id === id) || row;
   const markdownFile = isMarkdownFile(meta?.name);
+  const viewport = useMemo(() => new MarkdownViewport(), [ui]);
+  function switchMode(next: string) {
+    if (markdownFile && mode !== next)
+      viewport.capture(mode === "preview" ? scroll.current : editor.current);
+    M(next);
+  }
   const language = markdownFile ? "markdown" : extension(meta?.name).slice(1) || "text";
   const editorMenu = useEditorMenu({ language });
   const sourceExtensions = useMemo(
     () => [fileLanguage(language), ...extensions, editorMenu], [language, editorMenu],
   );
+  const citations = session.citations;
+  const ids = [...new Set<string>([
+    ...(meta?.refs || []).map(r => r.id).filter(id => sourceById.has(id)),
+    ...citations.map(c => c.id),
+  ])];
+  const names = useMemo(() => sourceNames(ids, sourceById), [ids.join("|"), sourceById]);
   const editing = useMemo(
     () => [
       ...sourceExtensions,
       naturalEditing,
-      sourceLinks(base, (hash) => openRef.current(hash), images.split("|")),
+      sourceLinks(base, (hash) => openRef.current(hash), images.split("|"), names),
     ],
-    [base, images, sourceExtensions],
+    [base, images, sourceExtensions, names],
   );
   const handlers = useRef({ change, changed });
   handlers.current = { change, changed };
@@ -516,6 +538,21 @@ export const NotePad = forwardRef(function NotePad(
     });
     ed.focus();
   }
+  function prefixLines(prefix: string) {
+    const ed = editor.current;
+    if (!ed || mode === "preview" || blocked.current) return;
+    const { from, to } = ed.state.selection.main;
+    const doc = ed.state.doc;
+    const changes = [];
+    const last = doc.lineAt(Math.max(from, to - 1)).number;
+    for (let i = doc.lineAt(from).number; i <= last; i++) {
+      const line = doc.line(i);
+      const skip = prefix === "> " ? 0 : line.text.match(/^#{1,6}[ \t]+/)?.[0].length || 0;
+      changes.push({ from: line.from, to: line.from + skip, insert: prefix });
+    }
+    ed.dispatch({ changes, userEvent: "input" });
+    ed.focus();
+  }
   function jump(line: string) {
     const ed = editor.current;
     if (!ed || !line) return;
@@ -559,13 +596,38 @@ export const NotePad = forwardRef(function NotePad(
     },
   }));
   useEffect(() => {
-    if (anchor && row) setTimeout(() => jump(anchor.text), 30);
+    if (!anchor || !row) return;
+    const timer = setTimeout(() => {
+      if (!anchor.hash) return jump(anchor.text);
+      const item = citationsIn(text.current).filter(c => c.hash === anchor.hash)[anchor.occurrence];
+      if (!item) return showError(tr("This citation has changed.", "这处引用已变化。"));
+      const ed = editor.current;
+      const flash = (el?: Element) => el?.animate?.(
+        [{ backgroundColor: "var(--surface-hover)", outline: "2px solid var(--green)" },
+          { backgroundColor: "transparent", outline: "2px solid transparent" }], 1400);
+      if (mode === "preview") {
+        const link = [...scroll.current.querySelectorAll("a")].filter(
+          a => a.getAttribute("href") === item.hash)[item.occurrence];
+        link?.scrollIntoView({ block: "center" });
+        flash(link);
+      } else if (ed) {
+        ed.dispatch({ effects: EditorView.scrollIntoView(item.from, { y: "center" }) });
+        ed.requestMeasure({ read: view => view.domAtPos(item.from).node,
+          write: node => {
+            const el = node.nodeType === 1 ? node as Element : node.parentElement;
+            const links = [...ed.contentDOM.querySelectorAll("a")].filter(a => a.getAttribute("href") === item.hash);
+            flash(links.find(a => ed.posAtDOM(a) === item.from) || el.closest(".cm-line"));
+          } });
+      }
+    }, 40);
+    return () => clearTimeout(timer);
   }, [anchor, row?.id]);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     store(ui + ":mode", mode);
+    if (viewport.restore(mode === "preview" ? scroll.current : editor.current)) return;
     if (mode === "preview" && scroll.current)
       scroll.current.scrollTop = get(ui + ":preview", 0);
-  }, [mode, row?.id]);
+  }, [ui, viewport, mode, row?.id]);
   async function image(file: File) {
     if (!file) return;
     try {
@@ -578,8 +640,39 @@ export const NotePad = forwardRef(function NotePad(
       showError(e);
     }
   }
-  const available = (meta?.refs || []).filter((ref) => sourceById.has(ref.id)),
-    source = sourceById.get(available[0]?.id);
+  const desk = useDesk();
+  const [selection, select] = useState<{ x: number; y: number; body: string }>();
+  const lastEdit = useRef(mode === "preview" ? (markdownFile ? "edit" : "source") : mode);
+  useEffect(() => {
+    if (mode !== "preview") lastEdit.current = mode;
+  }, [mode]);
+  useEffect(() => {
+    if (!selection) return;
+    const hide = (e: Event) => {
+      if (!(e.target as Element)?.closest?.(".ex-selected-text")) select(undefined);
+    };
+    window.addEventListener("pointerdown", hide, true);
+    window.addEventListener("keydown", hide, true);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      window.removeEventListener("pointerdown", hide, true);
+      window.removeEventListener("keydown", hide, true);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [selection]);
+  function selectedText(e: React.MouseEvent) {
+    const ed = editor.current;
+    if (!ed || !markdownFile || e.button || (e.target as Element).closest("a, button")) return;
+    const { from, to } = ed.state.selection.main;
+    if (from === to) return;
+    const body = ed.state.sliceDoc(from, to);
+    if (!body.trim()) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    select({ body, x: Math.max(6, Math.min(e.clientX - box.left - 50, box.width - 112)),
+      y: e.clientY - box.top < 44 ? e.clientY - box.top + 18 : e.clientY - box.top - 46 });
+  }
   const title = short(meta?.name);
   if (!row)
     return (
@@ -591,7 +684,7 @@ export const NotePad = forwardRef(function NotePad(
   return (
     <div
       data-chat-path={meta.name}
-      className={"ex-pad" + (companionTools ? " ex-small" : "")}
+      className="ex-pad"
       onKeyDown={(e) => {
         if (
           markdownFile &&
@@ -633,7 +726,7 @@ export const NotePad = forwardRef(function NotePad(
         }
       }}
     >
-      <header className="ex-padhead">
+      <header className="ex-padhead" data-pane-drag>
         <div className="ex-line">
           <button
             title={meta.name}
@@ -643,117 +736,48 @@ export const NotePad = forwardRef(function NotePad(
             <FilePenLine size={14} />
             <span translate="no">{title}</span>
           </button>
-          <div className="ex-cites">
-            {source && (
-              <button
-                onClick={() => {
-                  const origin = meta.capture?.origin;
-                  const section =
-                    available[0].location === origin?.location
-                      ? origin?.section
-                      : undefined;
-                  openSource(
-                    source.id,
-                    section != null ? { section, pdf_page_index: section } : null,
-                  );
-                }}
-                className="ex-source-shortcut"
-                title={[source.title, available[0].location].filter(Boolean).join(" · ")}
-                aria-label={tr("Open original", "查看原文") + " · " + source.title}
-              >
-                <BookOpen size={14} />
-                <span>
-                  {[tr("Original", "原文"), available[0].location]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-                {available.length > 1 && <small>+{available.length - 1}</small>}
-              </button>
-            )}
-            <Icon
-              title={tr("Link source", "关联资料")}
-              onClick={() => popup("link", meta)}
-            >
-              <Paperclip />
-              {!source && !companionTools && (
-                <span className="ex-link-label">
-                  {tr("Link source", "关联资料")}
-                </span>
-              )}
-            </Icon>
-          </div>
           <span className="ex-spacer" />
-          {mode !== "preview" && (
-            <NoteFormatting>
-              {markdownFile && (
-                <>
-                  <Icon
-                    title={tr("Bold", "粗体") + "  ⌘B"}
-                    onClick={() => wrap("**")}
-                  >
-                    <Bold />
-                  </Icon>
-                  <Icon
-                    title={tr("Italic", "斜体") + "  ⌘I"}
-                    onClick={() => wrap("*")}
-                  >
-                    <Italic />
-                  </Icon>
-                </>
-              )}
-              <Icon
-                title={tr("Insert note link", "插入笔记链接")}
-                onClick={() => popup("noteLink", meta)}
-              >
-                <Link2 />
-              </Icon>
-              <Icon
-                title={tr("Insert equation", "插入公式")}
-                onClick={() => wrap("$")}
-              >
-                <Sigma />
-              </Icon>
-              <Icon
-                title={tr("Insert image", "插入图片")}
-                onClick={() => input.current?.click()}
-              >
-                <Image />
-              </Icon>
-            </NoteFormatting>
-          )}
+          {mode !== "preview" && <NoteFormatting>
+            {markdownFile && <>
+              <select className="ex-style" aria-label={tr("Paragraph style", "段落样式")}
+                title={tr("Paragraph style", "段落样式")} value=""
+                onChange={e => prefixLines(e.target.value.trim() ? e.target.value : "")}>
+                <option disabled value="">Aa</option>
+                <option value=" ">{tr("Body", "正文")}</option>
+                {[1, 2, 3].map(n => <option key={n} value={"#".repeat(n) + " "}>H{n}</option>)}
+              </select>
+              <Icon title={tr("Bold", "粗体") + "  ⌘B"} onClick={() => wrap("**")}><Bold /></Icon>
+              <Icon title={tr("Italic", "斜体") + "  ⌘I"} onClick={() => wrap("*")}><Italic /></Icon>
+            </>}
+            <Icon title={tr("Insert equation", "插入公式")} onClick={() => wrap("$")}><Sigma /></Icon>
+            <Icon title={tr("Insert note link", "插入笔记链接")} onClick={() => popup("noteLink", meta)}><Link2 /></Icon>
+          </NoteFormatting>}
+          <SourcePicker {...picker} ids={ids} byId={sourceById} citations={citations}
+            open={(target, where) => {
+              const ref = meta.refs?.find(r => r.id === target);
+              const origin = meta.capture?.origin;
+              const section = ref && ref.location === origin?.location ? origin?.section : undefined;
+              picker.open(target, where || (section == null ? undefined : { section, pdf_page_index: section }));
+            }} />
           <div className="ex-choices">
-            <Icon
-              title={tr("Edit", "编辑")}
-              pressed={mode === "edit"}
-              onClick={() => M("edit")}
-            >
-              <FilePenLine />
-              <span>{tr("Edit", "编辑")}</span>
-            </Icon>
-            <Icon
-              title={markdownFile ? tr("Markdown source", "Markdown 源码") : tr("Source", "源码")}
-              pressed={mode === "source"}
-              onClick={() => M("source")}
-            >
-              <FileCode />
-              <span>{tr("Source", "源码")}</span>
-            </Icon>
-            <Icon
-              title={tr("Preview", "预览")}
-              pressed={mode === "preview"}
-              onClick={() => M("preview")}
-            >
-              <Eye />
-              <span>{tr("Preview", "预览")}</span>
+            <Icon title={mode === "preview" ? tr("Edit", "编辑") : tr("Preview", "预览")}
+              onClick={() => switchMode(mode === "preview" ? lastEdit.current : "preview")}>
+              {mode === "preview" ? <FilePenLine /> : <Eye />}
             </Icon>
           </div>
-          <Icon
-            title={tr("Note actions", "笔记操作")}
-            onClick={(e) => menu("actions", meta, e)}
-          >
+          <Icon title={tr("Note actions", "笔记操作")}
+            onClick={e => menu("actions", meta, e, "", undefined, <>
+              <button data-toggle-source onClick={() => switchMode(sourceMode ? "edit" : "source")}>
+                {sourceMode ? <FilePenLine/> : <FileCode/>}
+                {sourceMode ? tr("Edit", "编辑") : markdownFile ? tr("Markdown source", "Markdown 源码") : tr("Source", "源码")}
+              </button>
+              <button onClick={() => input.current?.click()}><Image/>{tr("Insert image", "插入图片")}</button>
+              {markdownFile && <button onClick={() => insert("\n\n| A | B |\n| --- | --- |\n|   |   |\n\n")}>
+                <Table2/>{tr("Insert table", "插入表格")}</button>}
+              <hr/>
+            </>)}>
             <MoreHorizontal />
           </Icon>
-          {companionTools}
           <PaneClose close={close} />
         </div>
       </header>
@@ -769,7 +793,7 @@ export const NotePad = forwardRef(function NotePad(
       />
       {err && <div role="alert">{err}</div>}
       {conflict && (
-        <details open className="ex-conflict">
+        <details ref={resolution} open className="ex-conflict">
           <summary>
             {tr(
               "Another version exists. Your draft is safe.",
@@ -802,7 +826,13 @@ export const NotePad = forwardRef(function NotePad(
           </div>
         </details>
       )}
-      <div className={"ex-editor " + mode + (mode === "source" ? " file-code" : "")} hidden={mode === "preview"}>
+      <div className={"ex-editor " + mode + (mode === "source" ? " file-code" : "")} hidden={mode === "preview"} onMouseUp={selectedText}>
+        {selection && <div className="ex-selected-text" style={{left: selection.x, top: selection.y}}
+          onMouseDown={e => e.preventDefault()} onClick={() => select(undefined)}>
+          <Icon title={tr("Highlight", "高亮")} onClick={() => wrap("==")}><Highlighter/></Icon>
+          <Icon title={tr("Block quote", "引用段落")} onClick={() => prefixLines("> ")}><Quote/></Icon>
+          <Icon title={tr("Send to AI", "发给 AI")} onClick={() => desk.sendToChat({ text: selection.body, consent: true })}><Send/></Icon>
+        </div>}
         <CodeMirror
           value={value}
           height="100%"
@@ -819,15 +849,19 @@ export const NotePad = forwardRef(function NotePad(
             editor.current = v;
             const pos = get(ui, {});
             const at = Math.min(pos.cursor || 0, v.state.doc.length);
+            const host = v.dom.closest<HTMLElement>(".ex-editor");
             v.dispatch({ selection: { anchor: at } });
             requestAnimationFrame(() => {
-              v.scrollDOM.scrollTop = pos.top || 0;
+              if (v.dom.isConnected && !host?.hidden)
+                v.scrollDOM.scrollTop = pos.top || 0;
             });
-            v.scrollDOM.onscroll = () =>
+            v.scrollDOM.onscroll = () => {
+              if (host?.hidden) return;
               store(ui, {
                 top: v.scrollDOM.scrollTop,
                 cursor: v.state.selection.main.head,
               });
+            };
           }}
         />
       </div>
@@ -839,7 +873,7 @@ export const NotePad = forwardRef(function NotePad(
           ref={scroll}
           onScroll={(e) => store(ui + ":preview", e.currentTarget.scrollTop)}
         >
-          <Preview base={base} text={value} onLink={onLink} images={images} />
+          <Preview base={base} text={value} onLink={onLink} images={images} names={names} />
         </div>
       ))}
       <footer className="ex-line">
@@ -853,7 +887,12 @@ export const NotePad = forwardRef(function NotePad(
             {view.title} / {meta.name}
           </span>
         </button>
-        <button className="ex-status" onClick={() => flush().catch(() => {})}>
+        <button className="ex-status" onClick={() => {
+          if (resolution.current) {
+            resolution.current.open = true;
+            resolution.current.querySelector("summary")?.focus();
+          } else flush().catch(() => {});
+        }}>
           {status === "saved" ? (
             <>
               <Check size={13} />
@@ -863,6 +902,8 @@ export const NotePad = forwardRef(function NotePad(
             tr("Saving…", "保存中…")
           ) : status === "recovered" ? (
             tr("Recovered", "已恢复")
+          ) : status === "conflict" ? (
+            tr("Resolve conflict", "处理冲突")
           ) : (
             tr("Draft", "草稿")
           )}

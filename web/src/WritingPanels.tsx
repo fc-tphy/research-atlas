@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import { ConfirmAction, InlineName } from "./WritingActions";
 import React, { useState, useEffect } from "react";
 import {
@@ -84,12 +85,13 @@ function Build({
   prefs,
   configure,
   build,
+  prepareTarget,
   latest,
   errorOut,
 }) {
   const active = s.targets.find((t) => t.id === s.active);
   const files = Object.keys(s.files);
-  const roots = files.filter((name) => /\.(tex|ltx|rnw|md|markdown)$/i.test(name));
+  const roots = files.filter((name) => /\.(tex|ltx|latex|rnw|md|markdown)$/i.test(name));
   const scripts = files.filter((name) =>
     /(^|\/)\.?latexmkrc$|\.rnw$/i.test(name),
   );
@@ -160,7 +162,18 @@ function Build({
       reset();
       closePanel?.();
     }
+    return result;
   }
+  function saveTarget() {
+    if (!ready || saving || checking) return;
+    return commit({ ...form, id: target?.id, label, bin: form.bin.trim() });
+  }
+  // The floating settings panel leaves the toolbar and shortcut accessible.
+  // A manual compile must use the visible draft, never an older engine.
+  React.useLayoutEffect(() => {
+    prepareTarget.current = dirty ? saveTarget : null;
+    return () => { prepareTarget.current = null; };
+  });
   async function detect() {
     setChecking(true);
     try {
@@ -214,13 +227,13 @@ function Build({
   );
   const add = tr("Add target", "新建目标");
   const activeTitle = tr("Active target", "当前编译目标");
+  const follow = tr("Follow the current TeX file", "跟随当前 TeX 文件");
   return (
     <div className="wa-compile">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && dirty && !saving && !checking)
-            commit({ ...form, id: target?.id, label, bin: form.bin.trim() });
+          if (dirty) saveTarget();
         }}
       >
         <fieldset disabled={saving || checking}>
@@ -232,7 +245,7 @@ function Build({
               <div className="wa-compile-picker">
                 <select
                   id={controls}
-                  value={target.id}
+                  value={s.pinned_target || ""}
                   disabled={dirty}
                   translate="no"
                   title={
@@ -241,12 +254,17 @@ function Build({
                           "Save or cancel edits to switch targets",
                           "请先保存或取消修改，再切换目标",
                         )
-                      : target.label
+                      : s.pinned_target ? target.label : follow
                   }
-                  onChange={(e) => commit({ select: e.target.value })}
+                  onChange={(e) => commit({
+                    select: e.target.value || target.id,
+                    follow_editor: !e.target.value,
+                  })}
                 >
+                  <option value="">{follow}</option>
                   {s.targets.map((item, i) => (
                     <option key={item.id} value={item.id}>
+                      {tr("Fixed", "固定")} ·{" "}
                       {item.label}
                       {s.targets.some(
                         (t) => t.id !== item.id && t.label === item.label,
@@ -377,6 +395,14 @@ function Build({
               </div>
             </details>
           </div>
+          {dirty && (
+            <small className="wa-compile-hint">
+              {tr(
+                "Saving or compiling pins this target, even when editing another file.",
+                "保存或编译后将固定此目标，切换文件时保持不变。",
+              )}
+            </small>
+          )}
           {dirty && (
             <div className="wa-compile-buttons">
               <button
@@ -604,7 +630,7 @@ function Cite({ inspect, insert, run, s, errorOut }) {
       )}
       {items.map((i, j) => (
         <button key={j} className="wa-card" onClick={() => cite(i)}>
-          <strong>{i.title || i.key}</strong>
+          <strong><WorkTitle text={i.title || i.key} /></strong>
           <small>
             {i.author} {i.year}
           </small>

@@ -20,11 +20,11 @@ function axes(x: number, y: number, rotation: number) {
 
 // In a PDF the browser has no lines, just absolutely positioned text runs.
 // Project gaps onto the nearest printed line before resolving the exact caret.
-function locate(
+export function pdfTextPoint(
   layer: HTMLElement,
   flow: Flow,
-  event: MouseEvent,
-  clicks: number,
+  event: Pick<MouseEvent, "clientX" | "clientY">,
+  mode: "glyph" | "caret" | "drag",
 ) {
   const angle = Number(layer.dataset.mainRotation) || 0;
   const origin = layer.getBoundingClientRect();
@@ -53,7 +53,7 @@ function locate(
   const [left, top, right, bottom] = coordinates(closest.box, angle);
   const height = bottom - top;
   if (
-    clicks >= 2 &&
+    mode !== "drag" &&
     (y < top - 2 || y > bottom + 2 || x < left - height || x > right + height)
   )
     return;
@@ -66,13 +66,26 @@ function locate(
     range.setStart(node, mid);
     range.setEnd(node, mid + 1);
     const [start, , end] = coordinates(range.getBoundingClientRect(), angle);
-    if (rtl ? u < (start + end) / 2 : u >= (start + end) / 2) lo = mid + 1;
+    // Navigation needs the glyph under the pointer. A selection caret
+    // instead sits on the nearest side of that glyph.
+    const edge = mode === "glyph" ? (rtl ? start : end) : (start + end) / 2;
+    if (rtl ? u < edge : u >= edge) lo = mid + 1;
     else hi = mid;
   }
+  if (mode === "glyph" && lo === node.length && lo) lo--;
   if (lo && /[\uDC00-\uDFFF]/.test(node.data[lo] || "")) lo--;
-  const point = { node, offset: lo };
+  return { node, offset: lo };
+}
+
+function locate(layer: HTMLElement, flow: Flow, event: MouseEvent, clicks: number) {
+  const point = pdfTextPoint(layer, flow, event, clicks >= 2 ? "caret" : "drag");
+  if (!point) return;
   if (clicks < 2) return [point, point];
 
+  const closest = flow.byNode.get(point.node);
+  const angle = Number(layer.dataset.mainRotation) || 0;
+  const [, top, , bottom] = coordinates(closest.box, angle);
+  const height = bottom - top;
   const index = flow.runs.indexOf(closest);
   const sameLine = (a: Run, b: Run) => {
     if (!a || !b) return false;
@@ -97,7 +110,7 @@ function locate(
       { node: last.node, offset: last.node.length },
     ];
   const line = flow.text.slice(first.start, last.end);
-  const pos = closest.start - first.start + lo;
+  const pos = closest.start - first.start + point.offset;
   const segments = new Intl.Segmenter(undefined, {
     granularity: "word",
   }).segment(line);

@@ -1,5 +1,7 @@
 """The shared library, directory, reader and research-card HTTP surface."""
 
+import base64
+import binascii
 import json
 import re
 from fastapi.responses import Response
@@ -446,6 +448,29 @@ def feedback(wid: str, p: dict):
         return changed
 
 
+@router.post("/works/{wid}/attachments")
+def manage_attachment(wid: str, p: dict):
+    with db(True) as c:
+        if p.get("action") != "add":
+            return library.change_attachment(c, wid, p.get("asset"), p.get("action"), p.get("filename"))
+        get(c, wid, "work")
+        version = p.get("version")
+        if not version:
+            version = c.execute("SELECT id FROM versions WHERE work=? ORDER BY rowid DESC LIMIT 1",
+                                (wid,)).fetchone()
+            version = version and version[0]
+        require(version and c.execute("SELECT 1 FROM versions WHERE id=? AND work=?",
+                                     (version, wid)).fetchone(), "指定版本不属于此文献", 409)
+        try:
+            data = base64.b64decode(p.get("base64", ""), validate=True)
+        except (ValueError, TypeError, binascii.Error):
+            data = b""
+        require(data, "读取附件失败")
+        a = library.attach(c, version, p.get("filename"), data, unique_name=True)
+        library.verified_asset_path(a)
+        return {"asset": a["id"], "version": a["version"]}
+
+
 @router.post("/resolve")
 def resolve(p: dict):
     with db() as c:
@@ -584,7 +609,7 @@ def section(aid: str, seq: int):
                 "章节尚未提取",
                 404,
             )
-            parts = formats.sections(a, library.asset_bytes(a))
+            parts = formats.asset_sections(a)
             require(0 <= seq < len(parts), "章节不存在", 404)
             r = {**parts[seq], "seq": seq, "asset": aid}
         return r
@@ -643,15 +668,15 @@ def anchor(ident: str, asset: str = ""):
 
 
 @router.get("/reader")
-def state():
+def state(private_view: str = ""):
     with db() as c:
-        return reading.state(c)
+        return reading.task_reader(c, private_view) if private_view else reading.state(c)
 
 
 @router.post("/reader")
-def reader(p: dict):
-    with db(True) as c:
-        return reading.command(c, p)
+def reader(p: dict, private_view: str = ""):
+    with db(not private_view) as c:
+        return reading.task_reader(c, private_view, p) if private_view else reading.command(c, p)
 
 
 @router.post("/binding")

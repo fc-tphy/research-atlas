@@ -11,7 +11,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import * as pdfjs from "pdfjs-dist";
-import { acquireSourceFile } from "./pdfDocument";
+import { acquireSourceFile, pdfFrame, publishPdfFrame } from "./pdfDocument";
 import "./reader.css";
 import { api, Button, Empty, ErrorLine, Field, Modal, Row } from "./shared";
 export function Reader({ asset, focus, act, onAnchor, ask, refresh }: any) {
@@ -75,8 +75,7 @@ export function Reader({ asset, focus, act, onAnchor, ask, refresh }: any) {
         el = layer.current;
       if (!cv || !el) return;
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      cv.width = Math.floor(view.width * ratio);
-      cv.height = Math.floor(view.height * ratio);
+      const frame = pdfFrame(Math.floor(view.width * ratio), Math.floor(view.height * ratio));
       cv.style.width = view.width + "px";
       cv.style.height = view.height + "px";
       shell.current.style.width = view.width + "px";
@@ -85,12 +84,16 @@ export function Reader({ asset, focus, act, onAnchor, ask, refresh }: any) {
       shell.current.style.setProperty("--total-scale-factor", String(scale));
       el.replaceChildren();
       render = p.render({
-        canvas: cv,
+        canvas: frame,
         viewport: view,
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
       });
       await Promise.all([
-        render.promise,
+        render.promise.then(() => {
+          if (alive) publishPdfFrame(cv, frame);
+        }).finally(() => {
+          if (frame.width) frame.width = frame.height = 0;
+        }),
         p.getTextContent().then(async (content) => {
           if (!alive) return;
           const next = el.cloneNode(false) as HTMLDivElement;

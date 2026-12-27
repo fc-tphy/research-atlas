@@ -1,3 +1,4 @@
+import { menuItems, moveInMenu } from "./menuInteraction";
 import { useFloatingWindow } from "./FloatingWindow";
 import React, { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -42,7 +43,7 @@ export function atButton(
   button: HTMLElement,
   point?: React.MouseEvent,
 ): Anchor {
-  return point
+  return point && (point.clientX || point.clientY)
     ? { button, rect: new DOMRect(point.clientX, point.clientY), pointer: true }
     : { button, rect: button.getBoundingClientRect() };
 }
@@ -113,29 +114,13 @@ export function Nearby({
         dismiss.current();
     }
     function key(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || (menu && e.key === "Tab")) {
         e.stopPropagation();
-        e.preventDefault();
+        if (e.key === "Escape") e.preventDefault();
         dismiss.current();
         button.focus({ preventScroll: true });
-      } else if (
-        menu &&
-        ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)
-      ) {
-        e.preventDefault();
-        const items = [
-          ...node.querySelectorAll<HTMLButtonElement>("button:enabled"),
-        ];
-        const index = items.findIndex(
-          (item) => item === document.activeElement,
-        );
-        const next =
-          e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? items.length - 1
-              : index + (e.key === "ArrowUp" ? -1 : 1);
-        items[(next + items.length) % items.length]?.focus();
+      } else if (menu && node.contains(e.target as Node)) {
+        moveInMenu(node, e);
       }
     }
     position();
@@ -147,9 +132,10 @@ export function Nearby({
       document.addEventListener("pointerdown", outside, true);
       document.addEventListener("focusin", outside, true);
       document.addEventListener("keydown", key, true);
-      const focus = node.querySelector<HTMLElement>(
-        menu ? '[aria-checked="true"]' : "[data-initial-focus]",
-      );
+      const items = menu ? menuItems(node) : [];
+      const focus = menu
+        ? items.find(item => item.getAttribute("aria-checked") === "true") || items[0]
+        : node.querySelector<HTMLElement>("[data-initial-focus]");
       (focus || node).focus({ preventScroll: true });
       if (menu && focus)
         node.scrollTop = focus.offsetTop - node.clientHeight / 2;

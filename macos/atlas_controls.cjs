@@ -2,16 +2,28 @@
 
 // Runs only in a private world of the Atlas main frame. The model gets opaque
 // handles, never a JS interpreter, selectors or a global pointer.
-async function interact({workspace, project, run, operation: action, data, connection}, expectedOrigin) {
+async function interact({workspace, project, run, operation: action, data, connection}, expectedOrigin, background) {
   const error = message => ({status:'error', message})
   const root = document.querySelector('main[data-page]')
   const desk = root?.querySelector(':scope > .main-inner:not([hidden])')
   if (location.origin !== expectedOrigin || !desk || root.dataset.page !== workspace ||
       root.dataset.atlasProject !== project)
     return error('The active module or project changed. Return to the conversation’s workspace and read the controls again.')
-  if (document.hidden)
+  if (document.hidden && !background)
     return error('Atlas is not visible. Ask the user to bring the Atlas window to the front, then read the controls again.')
-  if (document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])') ||
+  const permissions = document.querySelector('body > dialog#ai-permissions[open]:not([hidden])')
+  if (action === 'read' && permissions?.dataset.workspace === workspace &&
+      !document.querySelector('dialog[open]:not([hidden]):not(#ai-permissions),[aria-modal="true"]:not([hidden]):not(#ai-permissions)')) {
+    const tab = permissions.dataset.permissionTab
+    const form = tab === 'online' && permissions.querySelector('[data-account-provider]')
+    return {status:'ok', workspace, controls:[], ai_permissions:{
+      tab, read_only:true, tabs:['defaults','records','files','online'],
+      ...(tab === 'online' && {providers:['github','gitlab','overleaf','site']}),
+      ...(form && {provider:form.dataset.accountProvider, method:form.dataset.accountMethod,
+        methods:form.dataset.accountMethods?.split(' '), auth:form.dataset.accountAuth})
+    }}
+  }
+  if (document.querySelector('dialog[open]:not([hidden]), [aria-modal="true"]:not([hidden])') ||
       document.body.classList.contains('atlas-moving-tab'))
     return error('Finish the active dialog or drag before using Atlas controls.')
 
@@ -279,9 +291,9 @@ async function interact({workspace, project, run, operation: action, data, conne
 }
 
 const tickets = new Set()
-async function operate(win, request, trusted) {
+async function operate(win, request, trusted, background=false) {
   const error = message => ({status:'error',message})
-  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized())
+  if (!win || win.isDestroyed() || (!background && (!win.isVisible() || win.isMinimized())))
     return error('Open the Atlas window to use workspace controls.')
   const wc = win.webContents, url = wc.getURL()
   if (!trusted(url) || new URL(url).pathname !== '/' || wc.isLoadingMainFrame())
@@ -290,7 +302,7 @@ async function operate(win, request, trusted) {
   tickets.add(request.ticket)
   if (tickets.size > 512) tickets.delete(tickets.values().next().value)
   try {
-    const code = '('+interact.toString()+')('+JSON.stringify(request)+','+JSON.stringify(new URL(url).origin)+')'
+    const code = '('+interact.toString()+')('+JSON.stringify(request)+','+JSON.stringify(new URL(url).origin)+','+background+')'
     const result = await wc.executeJavaScriptInIsolatedWorld(9992,[{code}])
     if (result?.hoverPoint && !wc.isDestroyed() && wc.getURL() === url) {
       wc.sendInputEvent({type:'mouseMove',...result.hoverPoint})
@@ -301,4 +313,119 @@ async function operate(win, request, trusted) {
     return error('Atlas could not verify this interaction. Read the workspace before retrying.')
   }
 }
-module.exports = {operate}
+
+// Never replay a gesture in the user's renderer. A task sees the same project
+// data, with its own session storage, workbench layout and reader state.
+const taskSessions = new WeakSet()
+const isTaskSession = session => taskSessions.has(session)
+const views = new Map()
+const inspect = (win, code) => win.webContents.executeJavaScriptInIsolatedWorld(9992,[{code}])
+function dispose(view) {
+  clearTimeout(view.timer)
+  view.main.removeListener('closed',view.release)
+  if (views.get(view.slot) === view) views.delete(view.slot)
+  if (view.win && !view.win.isDestroyed()) view.win.destroy()
+}
+
+async function createView(view, request, origin, secure) {
+  const {BrowserWindow,session} = require('electron')
+  const isolated = session.fromPartition('atlas-task-'+view.slot, {cache:false})
+  taskSessions.add(isolated)
+  await isolated.clearStorageData()
+  if (views.get(view.slot)!==view || view.main.isDestroyed()) throw Error('Workspace closed during startup')
+  isolated.setPermissionCheckHandler(()=>false)
+  isolated.setPermissionRequestHandler((_wc,_perm,done)=>done(false))
+  isolated.webRequest.onBeforeRequest(({url},done)=>{
+    done({cancel:!url.startsWith(origin+'/') && !url.startsWith('blob:'+origin+'/') && !url.startsWith('data:')})
+  })
+  const {main} = view
+  const {width,height} = main.getContentBounds()
+  const win = view.win = new BrowserWindow({
+    show:false, focusable:false, skipTaskbar:true, width, height,
+    webPreferences:{...secure, session:isolated, backgroundThrottling:false, disableDialogs:true}
+  })
+  const wc = win.webContents
+  wc.setWindowOpenHandler(()=>({action:'deny'}))
+  wc.on('will-navigate',e=>e.preventDefault())
+  wc.on('will-attach-webview',e=>e.preventDefault())
+  win.once('closed',view.release)
+  // Seed only layout keys. No cookies, drafts, credentials or chat history.
+  const layout = await inspect(main, `(()=>{
+    if (location.origin !== ${JSON.stringify(origin)}) return []
+    const p = ${JSON.stringify(request.project)}
+    const wa = 'wa-v1-'+p
+    return Object.keys(localStorage).filter(k=>
+      k.startsWith('atlas-workbench:') || (p && (
+        (k.startsWith('atlas-research:') && k.split(':')[2]===p && !k.includes('draft')) ||
+        (k.startsWith('ex:') && k.split(':')[2]===p && (k.endsWith(':'+p)||k.endsWith(':'+p+':panes'))) ||
+        [wa,wa+'-workspace',wa+'-workspace-papers',wa+'-tabs'].includes(k)
+      ))).map(k=>[k,localStorage.getItem(k)])
+  })()`)
+  if (layout.length) {
+    await win.loadURL(origin+'/api/v1/workspaces')
+    await inspect(win, 'if(location.origin==='+JSON.stringify(origin)+') for(const [k,v] of '+JSON.stringify(layout)+') localStorage.setItem(k,v)')
+  }
+  const dest = new URL(origin)
+  dest.searchParams.set('atlasView',request.run)
+  dest.searchParams.set('atlasProject',request.project)
+  dest.hash = request.workspace
+  await win.loadURL(dest.href)
+  const deadline = Date.now()+8000
+  do {
+    const ready = await inspect(win, `(()=>{
+      const root = document.querySelector('main[data-page]')
+      return root?.dataset.page===${JSON.stringify(request.workspace)} &&
+        root.dataset.atlasProject===${JSON.stringify(request.project)} &&
+        !!root.querySelector(':scope > .main-inner:not([hidden]) button')
+    })()`)
+    if (ready) return
+    await new Promise(resolve=>setTimeout(resolve,60))
+  } while (Date.now()<deadline)
+  throw new Error('Workspace unavailable')
+}
+
+async function operateInBackground(main, request, trusted, secure={}) {
+  const error = message => ({status:'error',message})
+  if (!main || main.isDestroyed() || !trusted(main.webContents.getURL()) || !request.ticket || !request.run ||
+      !['literature','research','writing','learning'].includes(request.workspace))
+    return error('Atlas workspace is unavailable.')
+  const {origin} = new URL(main.webContents.getURL())
+  const key = JSON.stringify([origin,request.run,request.workspace,request.project])
+  // The foreground permissions dialog exposes only a read-only summary.
+  if (request.operation==='read' && main.isVisible() && !main.isMinimized()) {
+    const code = '('+interact.toString()+')('+JSON.stringify(request)+','+JSON.stringify(origin)+',false)'
+    const summary = await inspect(main,'document.querySelector("body > dialog#ai-permissions[open]:not([hidden])") ? '+code+' : null').catch(()=>null)
+    if (summary?.ai_permissions) return summary
+  }
+  let view = [...views.values()].find(v=>v.main===main && v.key===key)
+  if (!view) {
+    if (request.operation!=='read') return error('Read controls again to resume the private workspace.')
+    let slot = [0,1].find(i=>!views.has(i))
+    if (slot===undefined) {
+      const oldest = [...views.values()].filter(v=>!v.busy).sort((a,b)=>a.used-b.used)[0]
+      if (!oldest) return error('Other workspaces are starting. Retry reading controls.')
+      slot=oldest.slot
+      dispose(oldest)
+    }
+    view={slot,key,main}
+    view.release=()=>dispose(view)
+    views.set(slot,view)
+    main.once('closed',view.release)
+  }
+  if (view.busy) return error('An interaction is still in progress. Read controls again.')
+  view.busy=true
+  clearTimeout(view.timer)
+  try {
+    if (!view.win) await createView(view,request,origin,secure)
+    const result=await operate(view.win,request,trusted,true)
+    return {...result,view:'private'}
+  } catch {
+    dispose(view)
+    return error('Could not load a private workspace. Use the project tools or read controls again.')
+  } finally {
+    view.busy=false
+    view.used=Date.now()
+    if (views.get(view.slot)===view) view.timer=setTimeout(view.release,90000).unref()
+  }
+}
+module.exports = {operate,operateInBackground,isTaskSession}

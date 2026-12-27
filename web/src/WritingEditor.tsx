@@ -16,7 +16,7 @@ import { toggleLineComment, indentWithTab } from "@codemirror/commands";
 import { vim } from "@replit/codemirror-vim";
 import { emacs } from "@replit/codemirror-emacs";
 import katex from "katex";
-import { acquireSourceFile } from "./pdfDocument";
+import { acquireSourceFile, pdfFrame, publishPdfFrame } from "./pdfDocument";
 import { tr, outline, toUnit } from "./writingUtils";
 
 const mathCommands =
@@ -212,12 +212,12 @@ function showLine(
   const { from, to } = doc.line(Math.max(1, Math.min(sync.line, doc.lines)));
   const pos = Math.min(to, from + (sync.column || 0));
   const end = Math.min(to, pos + (sync.length || 0));
-  view.dispatch({
-    effects: [
-      revealLine.of({ from, pos, end }),
-      EditorView.scrollIntoView(pos, { y: "center" }),
-    ],
+  const effects: StateEffect<unknown>[] = [revealLine.of({ from, pos, end })];
+  foldedRanges(view.state).between(pos, end, (start, stop) => {
+    effects.push(unfoldEffect.of({ from: start, to: stop }));
   });
+  effects.push(EditorView.scrollIntoView(pos, { y: "center" }));
+  view.dispatch({ effects });
 }
 
 export function SourceEditor({
@@ -231,6 +231,7 @@ export function SourceEditor({
   sync,
   matches,
   restore,
+  viewport,
   apiRef,
   peers,
 }) {
@@ -297,10 +298,11 @@ export function SourceEditor({
       EditorView.updateListener.of((v) => {
         if (v.selectionSet || v.docChanged) {
           const { from, to } = v.state.selection.main;
-          refs.current.cursor(from, to, v.state.doc.toString());
+          refs.current.cursor(from, to);
         }
       }),
       EditorView.decorations.of((view) => {
+        if (!peers.length) return Decoration.none;
         const doc = view.state.doc.toString();
         return Decoration.set(
           peers.flatMap((p) => {
@@ -359,6 +361,7 @@ export function SourceEditor({
       basicSetup={sourceSetup}
       onCreateEditor={(v) => {
         apiRef.current = v;
+        const readingPosition = viewport?.restore(v);
         const at =
           jump || (restore && { from: restore.start, to: restore.end });
         if (at) {
@@ -368,7 +371,7 @@ export function SourceEditor({
               anchor: pos,
               head: Math.min(at.to ?? pos, v.state.doc.length),
             },
-            scrollIntoView: true,
+            scrollIntoView: !!jump || !readingPosition,
           });
         }
         if (sync) showLine(v, sync);
@@ -517,10 +520,14 @@ function PdfFigure({
         const viewport = p.getViewport({
           scale: 1400 / Math.max(size.width, size.height),
         });
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        task = p.render({ canvas, viewport });
-        await task.promise;
+        const frame = pdfFrame(Math.ceil(viewport.width), Math.ceil(viewport.height));
+        task = p.render({ canvas: frame, viewport });
+        try {
+          await task.promise;
+          if (!cancelled) publishPdfFrame(canvas, frame);
+        } finally {
+          if (frame.width) frame.width = frame.height = 0;
+        }
       })
       .catch(() => {
         if (!cancelled) setFailed(true);

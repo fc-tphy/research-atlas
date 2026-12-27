@@ -1,3 +1,8 @@
+import { linkAt, readableAddress } from "./linkTargets";
+import { LinkNavigation, linkActions } from "./LinkMenu";
+import { copyAction, moreActions, richFragment } from "./MenuOptions";
+import { canStartDrag } from "./primaryDrag";
+import { menuItems, moveInMenu, placeMenu } from "./menuInteraction";
 import React, {
   createContext,
   useContext,
@@ -70,7 +75,7 @@ export function contentLanguage(s = "") {
       ? "en"
       : undefined;
 }
-export type EntryAction = { label: string; navigation?:boolean; shortcut?:string; divider?:boolean; nativePaste?:boolean; submenu?: boolean; disabled?: boolean; run?: () => void; preview?: (anchor: DOMRect, close: () => void) => React.ReactNode };
+export type EntryAction = { label: string; navigation?:boolean; shortcut?:string; divider?:boolean; nativePaste?:boolean; browserUrl?:string; submenu?: boolean; disabled?: boolean; run?: () => void; preview?: (anchor: DOMRect, close: () => void) => React.ReactNode };
 type Menu = {
   x: number;
   y: number;
@@ -327,12 +332,14 @@ export const WorkbenchContext = createContext<Workbench>(null!);
 export function useDesk() {
   return useContext(WorkbenchContext);
 }
-export function remoteFileClip(remote: string, path: string) {
+export function remoteFileClip(remote: string, path: string | string[]) {
   // The remote tool re-checks the live SSH grant. Never resolve a server path
   // under the user's local project, even when the two folders look identical.
-  return {text: "Remote SSH · " + remote + " · " + path + "\n" +
-    "Use read_workspace_record with current-screen:ssh to read this file on the shared server.",
-    consent: true, label: path};
+  const paths = Array.isArray(path) ? path : [path];
+  return {text: paths.map(file => "Remote SSH · " + remote + " · " + file).join("\n") + "\n" +
+    "Use read_workspace_record with current-screen:ssh to read " +
+    (paths.length > 1 ? "these files" : "this file") + " on the shared server.",
+    consent: true, label: paths.join(", ")};
 }
 
 export function fileChatAction(desk: Workbench, origin: HTMLElement, quote: string | (() => string) = ""): EntryAction | undefined {
@@ -365,7 +372,32 @@ export function selectedText(origin: HTMLElement) {
 }
 
 export function ContextMenu() {
-  const { menu, setMenu } = useDesk();
+  const { menu, setMenu, sendToChat } = useDesk();
+  useEffect(() => {
+    function onLink(event: MouseEvent) {
+      if (event.defaultPrevented || !(event.target instanceof Element)) return;
+      const link = linkAt(event.target);
+      const origin = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!origin && !event.target.closest("button,input,textarea,[contenteditable=true],.cm-editor,[role=menu]")) {
+        const part = richFragment(event.target);
+        if (!part || window.getSelection()?.toString()) return;
+        event.preventDefault();
+        const actions = [copyAction(part.label, part.text)];
+        if (sendToChat) actions.push({label:t("发送到 AI 对话"),run:()=>sendToChat({text:part.text,consent:true})});
+        setMenu({origin:event.target as HTMLElement,x:event.clientX,y:event.clientY,actions});
+        return;
+      }
+      if (!link || !origin) return;
+      event.preventDefault();
+      const selected = selectedText(origin);
+      const actions: EntryAction[] = [];
+      if (sendToChat) actions.push({label:t("发送到 AI 对话"), run:() => sendToChat({text:selected || readableAddress(link), consent:true})});
+      if (selected) actions.push({label:t("复制"), run:() => void navigator.clipboard.writeText(selected)});
+      setMenu({origin, x:event.clientX, y:event.clientY, actions:linkActions(link,actions)});
+    }
+    document.addEventListener("contextmenu", onLink);
+    return () => document.removeEventListener("contextmenu", onLink);
+  }, [setMenu, sendToChat]);
   const ref = useRef<HTMLDivElement>(null);
   type Preview = { action: EntryAction; rect: DOMRect };
   const [preview, showPreview] = useState<Preview | null>(null);
@@ -374,25 +406,35 @@ export function ContextMenu() {
   React.useLayoutEffect(() => {
     if (!menu) return;
     const node = ref.current!;
-    node.style.left =
-      Math.max(6, Math.min(menu.x, innerWidth - node.offsetWidth - 6)) + "px";
-    node.style.top =
-      Math.max(6, Math.min(menu.y, innerHeight - node.offsetHeight - 6)) + "px";
-    node.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+    const release = placeMenu(node, menu.x, menu.y, menu.origin);
+    // Moving focus out of an editor can collapse its native selection.
+    if (!menu.editor) menuItems(node)[0]?.focus({ preventScroll: true });
     const away = (e: PointerEvent) => {
       if (!node.contains(e.target as Node) && !(e.target as Element).closest("[data-citation-popover]")) setMenu(null);
     };
     const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.key === "Escape" && node.querySelector(':scope > [role=menu]')?.contains(e.target as Node)) {
+          node.querySelector<HTMLButtonElement>(":scope > [aria-expanded=true]")?.focus();
+          showPreview(null);
+          return;
+        }
+        setMenu(null);
+        menu.origin?.focus({ preventScroll: true });
+      } else if (menu.editor && !node.contains(e.target as Node) && !e.altKey && !e.ctrlKey && !e.metaKey &&
+        ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        setMenu(null);
-        menu.origin?.focus();
+        const items = menuItems(node);
+        items[e.key === "ArrowUp" || e.key === "End" ? items.length - 1 : 0]?.focus();
       }
     };
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("keydown", close, true);
     return () => {
+      release();
       document.removeEventListener("pointerdown", away, true);
       document.removeEventListener("keydown", close, true);
     };
@@ -403,6 +445,7 @@ export function ContextMenu() {
   const hover = current && !current.action.submenu ? current : null;
   const windows = hover ? [...detached, {...hover, key:nextWindow.current}] : detached;
   return <>
+    <LinkNavigation />
     {windows.map(popup => {
       function keep() {
         if (popup.key !== nextWindow.current) return;
@@ -432,7 +475,7 @@ export function ContextMenu() {
         const list = target.closest<HTMLElement>('[role=menu]') || ref.current!;
         if (e.key==="ArrowRight" && target.getAttribute("aria-haspopup")==="menu"){
           e.preventDefault();
-          if (!ref.current!.querySelector(":scope > [role=menu]")) {
+          if (target.getAttribute("aria-expanded") !== "true") {
             const item = menu.actions[Number(target.dataset.index)];
             if (item) flushSync(() => showPreview({action:item, rect:target.getBoundingClientRect()}));
           }
@@ -445,16 +488,7 @@ export function ContextMenu() {
           showPreview(null);
           return;
         }
-        const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>(":scope > button:enabled"));
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          buttons[
-            (buttons.indexOf(document.activeElement as HTMLButtonElement) +
-              (e.key === "ArrowDown" ? 1 : -1) +
-              buttons.length) %
-              buttons.length
-          ]?.focus();
-        }
+        moveInMenu(list, e.nativeEvent);
       }}
     >
       {menu.actions.map((a,i) => (
@@ -462,6 +496,7 @@ export function ContextMenu() {
           key={a.label}
           data-index={i}
           data-atlas-navigation={a.navigation || undefined}
+          data-atlas-web-url={a.browserUrl}
           data-editor-paste={a.nativePaste || undefined}
           data-divider={a.divider || undefined}
           role="menuitem"
@@ -554,15 +589,22 @@ export function useResourceList({
   function showMenu(row: Item, el: HTMLElement, x?: number, y?: number) {
     const selected = state.ids.includes(row.id) ? items(state.ids) : [row];
     if (!state.ids.includes(row.id)) choose(row);
+    const commands = actions?.(row, selected) || [];
     const box = el.getBoundingClientRect();
     ui.setMenu({
       origin: el,
       x: x ?? box.left,
       y: y ?? box.bottom,
       actions: [
-        { label: t("打开"), run: () => open(row) },
+        { label: t("打开"), navigation: true, run: () => open(row) },
+        ...commands.filter(action => action.navigation),
         ...(!local && ui.page === "literature"
-          ? [
+          ? toTarget(row).kind === "work" ? [
+              moreActions(t("查看详情"), (["info","notes","annotations","scores"] as const).map(tab => ({
+                label:t(panelTabs[tab]),
+                run:() => { ui.target([toTarget(row)]); ui.tab(tab); },
+              }))),
+            ] : [
               {
                 label: t("查看详情"),
                 run: () => {
@@ -572,7 +614,7 @@ export function useResourceList({
               },
             ]
           : []),
-        ...(actions?.(row, selected) || []),
+        ...commands.filter(action => !action.navigation),
       ],
     });
   }
@@ -802,52 +844,117 @@ export function ResourceCollection({
   );
 }
 
-export function AssistantDivider({ writing = false }: { writing?: boolean } = {}) {
-  const ui = useDesk(),
-    width = (writing ? ui.settings.writingAiWidth : ui.settings.aiWidth) || 352;
-  const save = (value: number) =>
-    ui.change(writing ? { writingAiWidth: value } : { aiWidth: value });
-  const actual = (handle: HTMLElement) =>
-    writing ? handle.parentElement!.getBoundingClientRect().width : width;
-  const clamp = (v: number) => Math.max(240, Math.min(650, v));
-  return (
-    <div
-      tabIndex={0}
-      role="separator"
-      aria-orientation="vertical"
-      className="module-divider"
-      aria-label={t("调整助手宽度")}
-      aria-valuenow={width}
-      aria-valuemin={240}
-      aria-valuemax={650}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          save(clamp(actual(e.currentTarget) + (e.key === "ArrowLeft" ? 16 : -16)));
+type DockSide = "left" | "right" | "module-ai";
+
+// The library nests its AI panel inside the remaining document area.
+// Other workspaces dock it in the shell grid, or over the document on small screens.
+export function DockDivider({ side, width, save }: {
+  side: DockSide;
+  width: number;
+  save: (px: number) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cancel = useRef<() => void>(null);
+  const moduleDock = side === "module-ai", left = side === "left";
+  const min = left ? 150 : 240, initial = left ? 224 : 352;
+  const variable = "--" + side + "-width";
+  const [limit, setLimit] = useState(Math.max(min, width));
+  const bound = (size: number) => Math.max(min, Math.min(limit, Math.round(size)));
+
+  React.useLayoutEffect(() => {
+    const handle = ref.current!;
+    const frame = moduleDock ? handle.closest<HTMLElement>(".shell")! : handle.parentElement!;
+    const rail = moduleDock && frame.querySelector<HTMLElement>(":scope > .sidebar");
+    const main = moduleDock && frame.querySelector<HTMLElement>(":scope > main");
+    const measure = () => {
+      const box = frame.getBoundingClientRect();
+      const room = main ? box.right - main.getBoundingClientRect().left : box.width;
+      // Keep a readable document alongside the dock. In overlay mode leave
+      // just enough of the document visible to grab the edge again.
+      const reserve = moduleDock ? (matchMedia("(max-width: 900px)").matches ? 32 : 420) : 304;
+      const max = Math.max(min, Math.floor(left ? Math.min(650, room * .38) : room - reserve));
+      setLimit(max);
+      frame.style.setProperty("--" + side + "-limit", max + "px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    if (rail) observer.observe(rail);
+    return () => {
+      observer.disconnect();
+      cancel.current?.();
+      frame.style.removeProperty("--" + side + "-limit");
+    };
+  }, [side]);
+
+  function actual(handle: HTMLElement) {
+    const panel = moduleDock ? handle.parentElement : left ? handle.previousElementSibling : handle.nextElementSibling;
+    return panel?.getBoundingClientRect().width || bound(width);
+  }
+
+  function drag(e: React.PointerEvent<HTMLDivElement>) {
+    if (!canStartDrag(e) || cancel.current) return;
+    e.preventDefault();
+    const handle = e.currentTarget, id = e.pointerId, startX = e.clientX;
+    const host = handle.closest<HTMLElement>(moduleDock ? ".shell" : ".literature-desk")!;
+    const previous = host.style.getPropertyValue(variable);
+    // A smaller window can display less than the saved width. Begin at the
+    // visible edge so even the first pixel of a reverse drag moves the panel.
+    const start = actual(handle);
+    handle.focus({ preventScroll: true });
+    if (e.nativeEvent.isTrusted) handle.setPointerCapture(id);
+    const events = new AbortController();
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== id) return;
+      const px = bound(start + (event.clientX - startX) * (left ? 1 : -1));
+      host.style.setProperty(variable, px + "px");
+    };
+    const finish = (event?: PointerEvent) => {
+      if (event && event.pointerId !== id) return;
+      events.abort();
+      cancel.current = null;
+      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+      if (event?.type === "pointerup" && handle.isConnected) {
+        move(event);
+        const next = Math.round(actual(handle));
+        if (next !== Math.round(start) && next >= min) {
+          host.style.setProperty(variable, next + "px");
+          save(next);
+          return;
         }
+      }
+      host.style.setProperty(variable, previous);
+    };
+    const options = { signal: events.signal, capture: true };
+    cancel.current = () => finish();
+    window.addEventListener("pointermove", move, options);
+    window.addEventListener("pointerup", finish, options);
+    window.addEventListener("pointercancel", finish, options);
+    window.addEventListener("blur", cancel.current, { signal: events.signal });
+    handle.addEventListener("lostpointercapture", finish, options);
+  }
+
+  return (
+    <div ref={ref} tabIndex={0} role="separator" aria-orientation="vertical"
+      className={moduleDock ? "module-divider" : "desk-divider"}
+      data-side={moduleDock ? undefined : side}
+      aria-label={t(left ? "调整面板宽度" : "调整助手宽度")}
+      aria-valuenow={bound(width)} aria-valuemin={min} aria-valuemax={limit}
+      onDoubleClick={() => save(initial)}
+      onKeyDown={(e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        const delta = (e.key === "ArrowRight" ? 16 : -16) * (left ? 1 : -1);
+        save(e.key === "Home" ? min : e.key === "End" ? limit : bound(actual(e.currentTarget) + delta));
       }}
-      onPointerDown={(e) => {
-        const handle = e.currentTarget,
-          shell = handle.closest<HTMLElement>(".shell")!,
-          x = e.clientX,
-          start = actual(handle);
-        let value = start;
-        if (e.nativeEvent.isTrusted) handle.setPointerCapture(e.pointerId);
-        const move = (ev) => {
-          value = clamp(start + x - ev.clientX);
-          shell.style.setProperty("--module-ai-width", value + "px");
-        };
-        const end = (ev) => {
-          handle.removeEventListener("pointermove", move);
-          handle.removeEventListener("pointerup", end);
-          handle.removeEventListener("pointercancel", end);
-          if (ev.type === "pointerup") save(writing ? clamp(actual(handle)) : value);
-          else shell.style.setProperty("--module-ai-width", width + "px");
-        };
-        handle.addEventListener("pointermove", move);
-        handle.addEventListener("pointerup", end);
-        handle.addEventListener("pointercancel", end);
-      }}
+      onPointerDown={drag}
     />
   );
+}
+
+export function AssistantDivider({ writing = false }: { writing?: boolean } = {}) {
+  const ui = useDesk();
+  return <DockDivider side="module-ai"
+    width={(writing ? ui.settings.writingAiWidth : ui.settings.aiWidth) || 352}
+    save={value => ui.change(writing ? { writingAiWidth: value } : { aiWidth: value })} />;
 }

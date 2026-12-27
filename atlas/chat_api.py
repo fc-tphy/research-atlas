@@ -72,6 +72,21 @@ def connections(workspace: str = ""):
         return model_connections.listing(c, workspace)
 
 
+@router.get("/network")
+def model_network_settings():
+    from . import model_network
+
+    with db() as c:
+        return model_network.describe(c)
+
+
+@router.put("/network")
+async def repair_model_network(p: dict):
+    from . import model_network
+
+    return await model_network.update(p)
+
+
 @router.put("/protocols/probe")
 async def probe_protocols(p: dict):
     if p.get("kind") == "cli":
@@ -461,6 +476,39 @@ def sent_region(name: str, cid: str, run: str, index: int, steer: str = ""):
         return Response(raw, media_type="image/png", headers={"Cache-Control":"private, no-store"})
 
 
+@router.post("/{name}/conversations/{cid}/turns/{run}/file-action")
+def reply_file_action(name: str, cid: str, run: str, p: dict):
+    """Resolve against the original turn, including when another project is open."""
+    from . import desktop, native_host, project_attachments
+
+    action = p.get("action")
+    require(action in ("locate", "reveal", "quickLook", "defaultApp") and isinstance(p.get("path"), str),
+            "Invalid file action", 422)
+    with db() as c:
+        f = module_chat.linked_file(c, name, cid, run, p["path"])
+        if action == "locate":
+            snap = json.loads(c.execute("SELECT snapshot FROM runs WHERE id=? AND conversation=?",
+                                        (run, cid)).fetchone()[0])
+            owner = snap.get("workspace_id")
+            result = {"path": str(f), "module": name}
+            if owner and (name == "writing" or (name == "research" and snap.get("research_folder"))
+                          or (name == "learning" and snap.get("exploration"))):
+                root, _ = project_attachments.directory(c, name, owner, snap)
+                if f.is_relative_to(root):
+                    result.update(owner=owner, relative=f.relative_to(root).as_posix())
+            return result
+    if action == "reveal":
+        return {"revealed": desktop.reveal_file(f)}
+    require(f.is_file() and not f.is_symlink(), "File unavailable", 404)
+    if action == "defaultApp":
+        require(f.suffix.lower() in {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"},
+                "Unsupported file type", 422)
+        require(native_host.call("documentOpen", path=str(f)), "Could not open document", 503)
+        return {"opened": True}
+    require(native_host.call("quickLook", path=str(f), filename=f.name), "File unavailable", 404)
+    return {"preview": True}
+
+
 @router.get("/{name}/conversations/{cid}/turns/{run}/file")
 def reply_file(name: str, cid: str, run: str, path: str):
     from fastapi.responses import PlainTextResponse
@@ -609,6 +657,7 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                 r["steers"].append(
                     {
                         **{k: msg[k] for k in ("id", "prompt", "state", "reason")},
+                        **({"deferred_approval": True} if payload.get("deferred_approval") else {}),
                         "originals": payload["library_sources"],
                         "files": payload["workspace_files"],
                         "sent_text": (payload.get("context") or {}).get("selection",""),
@@ -705,7 +754,10 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                 WHEN type='tool' AND
                 coalesce(json_extract(data,'$.receipt.service'),'') <> 'browser' AND
                 json_extract(data,'$.name') NOT IN ('run_workspace_command','list_workspace_files','open_workspace_item',
-                    'git_workspace','forge_request','online_request','site_browser','atlas_ui') AND
+                    'create_workspace_record','git_workspace','forge_request','online_request','site_browser','atlas_ui') AND
+                json_type(data,'$.receipt.open') IS NULL AND
+                (json_extract(data,'$.name') <> 'import_workspace_file' OR
+                    coalesce(json_array_length(data,'$.receipt.items'),0) <> 1) AND
                 json_extract(data,'$.receipt.exit_code') IS NULL AND
                 coalesce(json_extract(data,'$.receipt.status'),'') NOT IN ('declined','failed','error','started') AND
                 coalesce(json_extract(data,'$.receipt.status'),'') <> 'needs_attachment'
@@ -773,9 +825,20 @@ def turns(name: str, cid: str, live: str = "", sync: str = "", response: Respons
                         f["path"] for f in result.get("items", [])
                         if not f.get("directory", f.get("dir")) and not f["path"].startswith("/")
                     ][:24]
-                if entry["name"] == "open_workspace_item" and isinstance(result, dict):
-                    entry["open"] = result.get("open")
+                if isinstance(result, dict):
+                    if entry["name"] in ("open_workspace_item", "literature_workflow") and result.get("open"):
+                        entry["open"] = result["open"]
+                    elif entry["name"] == "create_workspace_record" and result.get("kind") == "work" and result.get("id"):
+                        entry["open"] = result
+                    elif entry["name"] == "import_workspace_file":
+                        items = result.get("items")
+                        if isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) and items[0].get("id"):
+                            entry["open"] = {"kind": "work", "id": items[0]["id"], "title": items[0].get("title")}
+                            if result.get("asset_id"):
+                                entry["open"]["location"] = {"asset_id": result["asset_id"]}
                 r["activity"].append(entry)
+            if active and any(e["kind"] == "approval" and not e.get("decision") for e in r["activity"]):
+                r["phase"] = "approval"
             tail = r["stream"] or r.get("partial") or ""
             if (boundaries or len(public) > 1 or any(e["kind"] in ("tool", "tool_error") for e in r["activity"])
                     or (public and (tail or answer) and public[-1][1]["text"] != (tail or answer))):

@@ -44,6 +44,17 @@ ARCHIVES = {
 }
 
 
+def versioned_app(release):
+    # Test builds must not become a second Spotlight/Dock entry while a
+    # running copy is waiting to be updated. Keep the old location readable
+    # until an already staged release has been promoted.
+    folder = "mac-arm64-" + VERSION
+    legacy = release / folder / APP.name
+    if legacy.exists():
+        return legacy
+    return release / ".staging.noindex" / folder / APP.name
+
+
 def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
@@ -168,8 +179,6 @@ def locked_packages(deps, site):
             src = item.locate()
             if not src.resolve().is_relative_to(deps) or src.is_symlink() or item.is_absolute():
                 raise ValueError(f"Non-portable dependency file: {item}")
-            if item.as_posix().startswith("tornado/test/"):
-                continue  # Test fixtures include a sample private key.
             if item.as_posix() == "pypandoc/files/pandoc":
                 continue  # the locked wheel contains an Intel build
             dest = site / item
@@ -195,8 +204,6 @@ def populate(stage, archives):
     branding(app / "Contents")
     shutil.copyfile(copying, resources / copying.name)
     shutil.copyfile(HERE / "ThirdParty.md", resources / "ThirdParty.md")
-    for name in ("Inter-OFL.txt", "Noto-OFL.txt"):
-        shutil.copyfile(ROOT / "web/src/fonts" / name, resources / name)
     for name in ("LICENSE", "LICENSES.chromium.html"):
         shutil.copyfile(stage / name, resources / name)
     run("/usr/bin/tar", "-xzf", python, "-C", resources)
@@ -206,8 +213,6 @@ def populate(stage, archives):
     if not site.is_dir() or not deps.is_dir():
         raise ValueError("Build requires the locked arm64 Python 3.12 environment")
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "pip", "pip-*.dist-info", "direct_url.json")
-    for metadata in site.glob("*.dist-info/direct_url.json"):
-        metadata.unlink()
     locked_packages(deps, site)
     tool = site / "pypandoc/files/pandoc"
     tool.parent.mkdir(exist_ok=True)
@@ -349,6 +354,6 @@ if __name__ == "__main__":
     group.add_argument("--dmg-only", action="store_true")
     options = parser.parse_args()
     if options.versioned:
-        APP = RELEASE / ("mac-arm64-" + VERSION) / APP.name
+        APP = versioned_app(RELEASE)
     package(options)
 

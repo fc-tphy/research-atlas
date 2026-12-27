@@ -608,6 +608,17 @@ def check_run_route(conn, snapshot):
             "模型连接已更改，请重新提交", 409)
 
 
+def chat_route(route):
+    """Explicit picker selection for a new chat turn, including default effort."""
+    require(
+        isinstance(route, dict)
+        and all(isinstance(route.get(k), str) and route[k].strip() for k in ("connection", "model"))
+        and isinstance(route.get("effort", ""), str),
+        "请选择模型连接",
+    )
+    return {k: route.get(k, "") for k in ("connection", "model", "effort")}
+
+
 def run_route(c, conn, model):
     resolved = model or catalog(c, conn)["default"]
     return {"connection": conn["id"], "connection_url": route_key(conn), "model": resolved}

@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .network_routes import proxy_for
+from .network_routes import model_proxy_for as proxy_for
 
 from . import ai_permissions, io_wait, model_connections, model_efforts, tool_json
 from .store import require

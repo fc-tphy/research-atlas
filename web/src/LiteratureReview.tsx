@@ -1,4 +1,5 @@
 import { CitationButton } from "./CitationPopover";
+import { DisclosureMenu } from "./DisclosureMenu";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Ellipsis, Sparkles } from "lucide-react";
 import Answer from "./Answer";
@@ -378,7 +379,7 @@ export function LiteratureInfo({
             </div>
           )}
         </div>
-        <details className="literature-item-menu">
+        <DisclosureMenu key={w.id} className="literature-item-menu">
           <summary aria-label={t("条目操作")} title={t("条目操作")}>
             <span>{t("条目操作")}</span>{" "}
             <ChevronDown className="menu-chevron" size={13} aria-hidden />
@@ -405,7 +406,7 @@ export function LiteratureInfo({
             </button>
             <CitationButton work={w.id}/>
           </div>
-        </details>
+        </DisclosureMenu>
       </header>
       {editor}
       <div className="literature-info-grid">

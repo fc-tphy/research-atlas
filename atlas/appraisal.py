@@ -301,7 +301,7 @@ def process(c, p):
     d = obj["data"]
     policy = row["data"]["policy"]
     asset_row = c.execute(
-        """SELECT a.* FROM assets a WHERE version=? ORDER BY (id=?) DESC,(state='indexed') DESC,rowid LIMIT 1""",
+        """SELECT a.* FROM assets a WHERE version=? ORDER BY (id=?) DESC,(lower(filename) LIKE '%.pdf') DESC,(state='indexed') DESC,rowid LIMIT 1""",
         (v, d.get("preferred_asset", "")),
     ).fetchone()
     if (policy == "full" and asset_row and asset_row["state"] == "indexed"

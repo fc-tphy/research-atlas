@@ -65,8 +65,6 @@ def resume(c, workspace, cid, run, window=None):
         "mode": s["mode"],
         "scope_id": s["workspace_id"],
         "current_object_id": s["current_object_id"],
-        "backend": row["backend"],
-        "connection": s.get("connection") or row["backend"],
         "prompt": (
             "从已保存的进度继续。请先核对已完成的操作和仍在运行的任务，只处理剩余部分。"
             if preferences(c)["language"] == "zh"
@@ -82,8 +80,6 @@ def resume(c, workspace, cid, run, window=None):
         "library_attachments": s.get("library_sources", []),
         "workspace_files": s.get("workspace_files", []),
         "message_quotes": s.get("message_quotes", []),
-        "model": s.get("model"),
-        "effort": s.get("effort"),
         "external_sources": s.get("external_sources", []),
         "candidate_jobs": s.get("candidate_jobs", []),
         "attach_current": bool(
@@ -92,12 +88,18 @@ def resume(c, workspace, cid, run, window=None):
             and s["current_kind"] != "work"
         ),
     }
-    if p["effort"]:
-        # Continue on the same model. An old checkpoint is not a capability list.
-        conn = model_connections.definition(c, p["connection"])
-        model_connections.check_run_route(conn, s)
-        if p["effort"] not in model_connections.effort_choices(c, conn, p["model"]):
-            p["effort"] = ""
+    if window and "route" in window:
+        # A continuation is a new turn. Only progress belongs to the old route.
+        p.update(model_connections.chat_route(window["route"]))
+    else:
+        # Older clients did not send the picker selection.
+        p.update(connection=s.get("connection") or row["backend"],
+                 model=s.get("model"), effort=s.get("effort"))
+        if p["effort"]:
+            conn = model_connections.definition(c, p["connection"])
+            model_connections.check_run_route(conn, s)
+            if p["effort"] not in model_connections.effort_choices(c, conn, p["model"]):
+                p["effort"] = ""
     if scope.get("selected"):
         p["selected_ids"] = [it["id"] for it in s["catalog"]["items"]]
     if window and window.get("screen") is not None:

@@ -1,3 +1,4 @@
+import { canStartDrag } from "./primaryDrag";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Minus, PanelsTopLeft } from "lucide-react";
@@ -142,8 +143,7 @@ export function useFloatingWindow<T extends HTMLElement>(
     title: t("移动浮窗"),
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       if (
-        e.button ||
-        !e.isPrimary ||
+        !canStartDrag(e) ||
         (e.target as Element).closest(
           "button,a,input,select,textarea,label,summary,[contenteditable]",
         )

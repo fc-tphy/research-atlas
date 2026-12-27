@@ -1,5 +1,8 @@
+import { canStartDrag } from "./primaryDrag";
+import { visiblePoll } from "./visiblePoll";
 import { useFloatingWindow } from "./FloatingWindow";
 import { FileMarkdown, relativeFile } from "./FileMarkdown";
+import { MarkdownViewport } from "./markdownViewport";
 import { FileImage } from "./FileImage";
 import { isImageFile, isTableFile, isPdfFile, isMarkdownFile } from "./fileTypes";
 import { createPortal } from "react-dom";
@@ -108,16 +111,18 @@ import { ResearchTabs } from "./ResearchTabs";
 import { pairTexTabs } from "./texTabs";
 import {
   openFile,
-  readLayout,
+  focusOrOpenFile,
   selectTab,
   folderPrefix,
   paperPrefix,
 } from "./researchLayout";
+import { listenForFile } from "./linkTargets";
 import {
   arrange,
   buildPrefix,
   counterpart,
   validFiles,
+  readWritingLayout,
   restoreWriting,
   panePath,
   preview,
@@ -131,7 +136,8 @@ import { t } from "./locale";
 import { FolderNameHint, WorkingPath } from "./FolderNameHint";
 
 // Generated files and unindexed files never become editable drafts.
-function ReadOnlyFile({ mid, name, url, close }: {
+function ReadOnlyFile({ mid, name, url, close, linkPage }: {
+  linkPage?: {page:number};
   mid: string;
   name: string;
   url: string;
@@ -144,7 +150,7 @@ function ReadOnlyFile({ mid, name, url, close }: {
   return (
     <section className="wa-editor">
       {pdf ? (
-        <FilePdf title={name} url={url} bar={{ title, actions: download, close }} />
+        <FilePdf title={name} url={url} linkPage={linkPage} bar={{ title, actions: download, close }} />
       ) : image ? (
         <FileImage key={name} name={name} url={url} bar={{ title, actions: download, close }} />
       ) : (
@@ -561,7 +567,7 @@ function ColumnDivider({
         } else if (e.key === "Enter") reset();
       }}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (!canStartDrag(e)) return;
         e.preventDefault();
         drag.current = { x: position(e), start: value };
         if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
@@ -603,7 +609,7 @@ function Workspace({
     [status, Status] = useState(""),
     [dirty, Dirty] = useState(false);
   const workspaceKey = prefKey + "-workspace";
-  const [layout, setLayout] = useState(() => readLayout(workspaceKey));
+  const [layout, setLayout] = useState(() => readWritingLayout(workspaceKey));
   const [showSource, setShowSource] = useState<Record<string, boolean>>({});
   const [lastFile, rememberFile] = useState(
     () =>
@@ -635,9 +641,9 @@ function Workspace({
       )?.id ||
       layout.panes[visible.indexOf(current)]?.id ||
       slotId;
-  const editors = useRef(new Map<string, { current: any }>());
+  const editors = useRef(new Map<string, { current: any; viewport: MarkdownViewport }>());
   function viewRef(id: string) {
-    if (!editors.current.has(id)) editors.current.set(id, { current: null });
+    if (!editors.current.has(id)) editors.current.set(id, { current: null, viewport: new MarkdownViewport() });
     return editors.current.get(id);
   }
   const cm = viewRef(fileSlot);
@@ -717,6 +723,7 @@ function Workspace({
     latest = s?.builds.latest,
     running = ["running", "queued"].includes(latest?.status);
   const requestedBuild = useRef("");
+  const prepareTarget = useRef<null | (() => Promise<any> | undefined)>(null);
   const compiledId = pdf && (pdf.resource || s.files[pdf.entry]?.id);
   const compiledName = compiledId && pathFor(s, compiledId);
   React.useLayoutEffect(() => {
@@ -760,9 +767,9 @@ function Workspace({
       : visible.some(fileTab)
         ? "source"
         : "";
-  function openPaper(row: Row, side = false) {
+  function openPaper(row: Row, side = false, slot?: number) {
     setTitles((old) => ({ ...old, [row.id]: row.title }));
-    setLayout((old) => openFile(old, paperPrefix + row.id, side));
+    setLayout((old) => openFile(slot == null ? old : { ...old, active: slot }, paperPrefix + row.id, side));
   }
   const catalog = useProjectCatalog(
     s ? mid : "",
@@ -879,11 +886,13 @@ function Workspace({
     E(String(e?.message || e));
     Status("");
   };
+  const pollSnapshot = useRef("");
   function update(next) {
     if (!alive.current) return;
     if (next.unchanged) {
+      if (state.current?.head !== next.head || next.same_snapshot) return;
+      pollSnapshot.current = next.snapshot || "";
       if (
-        state.current?.head !== next.head ||
         [
           "builds",
           "tree",
@@ -897,9 +906,9 @@ function Workspace({
         )
       )
         return;
-      const { unchanged, ...delta } = next;
+      const { unchanged, snapshot, ...delta } = next;
       next = { ...state.current, ...delta };
-    }
+    } else pollSnapshot.current = "";
     for (const [n, d] of Object.entries<any>(drafts.current))
       next.texts[n] = d.text;
     const previousPdf = state.current?.builds.pdf?.path;
@@ -918,7 +927,7 @@ function Workspace({
   }
   async function refresh() {
     const ticket = ++serial.current;
-    const next = await read(path + "?since=" + (state.current?.head || ""));
+    const next = await read(path + "?since=" + (state.current?.head || "") + "&known=" + pollSnapshot.current);
     if (!alive.current || ticket !== serial.current) return;
     const first = !state.current;
     if (first) {
@@ -1035,6 +1044,27 @@ function Workspace({
     S(next);
     persist();
   }
+  const [linkFocus,setLinkFocus] = useState<{id:string;page:number}|null>(null);
+  useEffect(() => {
+    if (linkFocus && linkFocus.id !== activePath) setLinkFocus(null);
+  }, [activePath, linkFocus]);
+  useEffect(() => listenForFile("writing", mid, ({relative, page}) => {
+    const snap = state.current;
+    if (!snap) return false;
+    const id = snap.builds.pdf?.path === relative ? preview :
+      snap.builds.output_ids?.[relative] ? buildPrefix + relative :
+      snap.files[relative]?.id || (snap.builds.outputs.includes(relative) ? buildPrefix + relative : "");
+    if (!id) return false;
+    setLayout(old => {
+      const side = old.panes.length === 1 && isPdfFile(relative) && isTeX(pathFor(snap, panePath(old)) || "");
+      return side ? openFile(old,id,true) : focusOrOpenFile(old,id);
+    });
+    U([relative]);
+    setFileDrawer(false);
+    jumpTo(null);
+    setLinkFocus(page ? {id,page} : null);
+    return true;
+  }), [mid]);
   function open(n, from?, to?, side = false) {
     const id = state.current?.files[n]?.id;
     if (!id) {
@@ -1118,8 +1148,7 @@ function Workspace({
     setFileDrawer(false);
     A((q) => (q === k ? "" : k));
   }
-  const build = (clean = false, manual = true, entry = name) => {
-    auto.current = false;
+  const build = async (clean = false, manual = true, entry = name) => {
     if (s && !s.builds.output_ids) {
       E(
         tr(
@@ -1129,12 +1158,15 @@ function Workspace({
       );
       return;
     }
+    if (prepareTarget.current && (!manual || !(await prepareTarget.current()))) return;
+    auto.current = false;
     return run({ op: "build", clean, entry: isTeX(entry) ? entry : undefined }, (next) => {
       auto.current = false;
       if (manual) requestedBuild.current = next.result?.id || "";
     });
   };
   const sync = useWritingSync({
+    mid,
     layout,
     setLayout,
     manuscript: s,
@@ -1276,8 +1308,8 @@ function Workspace({
           data: await fileData(f),
         })),
       );
-      await run({ op: "upload", items, ...destination }, () =>
-        U(items.map((f) => f.name)),
+      await run({ op: "upload", items, ...destination }, (next) =>
+        U(next.result?.paths ?? items.map((f) => f.name)),
       );
     } catch (e) {
       errorOut(e);
@@ -1345,6 +1377,10 @@ function Workspace({
     );
     localStorage.setItem(workspaceKey + "-papers", JSON.stringify(keep));
   }, [layout, positions, titles, current, s?.head]);
+  const writingSelection = React.useMemo(() => {
+    const start = toPoint(source, selection.start);
+    return { start, end: selection.end === selection.start ? start : toPoint(source, selection.end) };
+  }, [source, selection.start, selection.end]);
   useEffect(() => {
     if (!s || paperActive) return;
     if (!fileTab(activePath)) {
@@ -1354,21 +1390,17 @@ function Workspace({
     onFile({
       owner: mid,
       name,
-      writing: {
-        start: toPoint(source, selection.start),
-        end: toPoint(source, selection.end),
-      },
+      writing: writingSelection,
     });
   }, [name, selection.start, selection.end, source, activePath, slotId]);
   useEffect(() => {
     if (!s || dirty || conflict) return;
-    const poll = setInterval(
-      () => {
-        if (!document.hidden) queue(refresh);
-      },
+    let live = true;
+    const stop = visiblePoll(
+      () => queue(() => live && !document.hidden ? refresh() : undefined).catch(() => {}),
       running ? 850 : 4000,
     );
-    return () => clearInterval(poll);
+    return () => { live = false; stop(); };
   }, [!!s, running, dirty, conflict]);
   useEffect(() => {
     if (!s || conflict) return;
@@ -1380,7 +1412,7 @@ function Workspace({
       dirty ? 680 : 1100,
     );
     return () => clearTimeout(timer);
-  }, [s?.texts, dirty, prefs.auto, conflict]);
+  }, [s?.texts, dirty, prefs.auto, conflict, panel === "build"]);
   // The menu can be in the app header, outside the editor's DOM subtree.
   useEffect(() => {
     if (!menu) return;
@@ -1396,6 +1428,8 @@ function Workspace({
   useEffect(() => {
     const handler = (e) => {
       if (e.key === "Escape") {
+        // A double-click in the PDF text layer can leave focus on the document.
+        if (e.target === document.body || e.target === document) sync.dismiss();
         if (menu) M("");
         else if (panel) A("");
         else if (fileFind.slot === slotId) fileFind.close();
@@ -1424,8 +1458,7 @@ function Workspace({
   presence.current = {
     resource: current,
     focused: activePath,
-    start: toPoint(source, selection.start),
-    end: toPoint(source, selection.end),
+    ...writingSelection,
   };
   const syncBusy = useRef(false);
   async function syncShare() {
@@ -1490,6 +1523,7 @@ function Workspace({
     run,
     flush,
     build,
+    prepareTarget,
     url,
     insertFigures,
     askAI,
@@ -1624,13 +1658,14 @@ function Workspace({
       return titles[id.slice(paperPrefix.length)] || t("文献");
     return base(pathFor(s, id));
   }
-  function editorPane({ path: id, pane, active, close }: PaneProps) {
+  function editorPane({ path: id, pane, slot, active, close }: PaneProps) {
+    const linkPage = active && linkFocus?.id === id ? linkFocus : undefined;
     if (id.startsWith(buildPrefix)) {
       const file = id.slice(buildPrefix.length);
       const buildId = s.builds.output_ids?.[file];
       if (buildId) return (
         <section className="wa-pdf">
-          <WritingPdf key={buildId} pdf={{id:buildId, path:file, entry:file}}
+          <WritingPdf key={file} linkPage={linkPage} pdf={{id:buildId, path:file, entry:file}}
             actions={<><div className="wa-grow"/><PaneClose close={close}/></>}
             storage={prefKey + "-pdf-" + file + ":" + pane.id}
             focus={sync.mark(pane.id, id)}
@@ -1640,6 +1675,7 @@ function Workspace({
       );
       return (
         <ReadOnlyFile
+          linkPage={linkPage}
           mid={mid}
           key={file}
           name={file}
@@ -1656,6 +1692,7 @@ function Workspace({
       return (
         <section className="wa-pdf">
           <WritingPdf
+            linkPage={linkPage}
             actions={
               <>
                 <div className="wa-grow" />
@@ -1691,9 +1728,10 @@ function Workspace({
       return (
         <ProjectTable
           catalog={catalog}
+          readerSlot={pane.id}
           id={id.slice(folderPrefix.length)}
           close={close}
-          open={(r) => openPaper(r)}
+          open={(r) => openPaper(r, false, slot)}
           side={(r) => openPaper(r, true)}
           navigate={openObject}
           cite={citePaper}
@@ -1717,8 +1755,12 @@ function Workspace({
     const cm = viewRef(pane.id);
     const isVisual = prefs.visual && /\.tex$/i.test(name);
     const canEdit = !!name && s.texts[name] !== undefined;
+    const fixedRoot = s.pinned_target && rootFile;
+    const compileTitle = fixedRoot
+      ? [tr("Compile", "编译"), rootFile, target.engine].join(" · ")
+      : [tr("Compile", "编译"), name].join(" · ");
     if (name && !canEdit) {
-      return <ReadOnlyFile key={name} mid={mid} name={name} url={url(name)} close={close} />;
+      return <ReadOnlyFile key={name} linkPage={linkPage} mid={mid} name={name} url={url(name)} close={close} />;
     }
     const isSvg = /\.svg$/i.test(name);
     const tabular = isTableFile(name);
@@ -1726,6 +1768,7 @@ function Workspace({
     const hasPreview = isSvg || tabular || markdown;
     const previewKey = pane.id + ":" + id;
     const showCode = (code: boolean) => {
+      if (markdown && code === filePreview) cm.viewport.capture(cm.current);
       setShowSource((old) => ({ ...old, [previewKey]: code }));
       jumpTo(null);
     };
@@ -1767,7 +1810,7 @@ function Workspace({
           }
         }}
       >
-        <div className="wa-bar wa-edit-tools">
+        <div className="wa-bar wa-edit-tools" data-pane-drag>
           {canEdit && (isTeX(name) || name === rootFile) && (
             <div
               className="wa-build"
@@ -1776,7 +1819,7 @@ function Workspace({
             >
               <button
                 className="wa-primary"
-                title={running ? tr("Stop", "停止") : tr("Compile", "编译")}
+                title={running ? tr("Stop", "停止") : compileTitle}
                 aria-keyshortcuts={
                   running ? undefined : "Meta+Enter Control+Enter"
                 }
@@ -1791,6 +1834,9 @@ function Workspace({
                 <span>
                   {running ? tr("Stop", "停止") : tr("Compile", "编译")}
                 </span>
+                {!running && fixedRoot && rootFile !== name && (
+                  <span className="wa-ell wa-build-root" translate="no">{base(rootFile)}</span>
+                )}
               </button>
               {latest && <button title={tr("Build diagnostics", "编译诊断")} aria-label={tr("Build diagnostics", "编译诊断")}
                 className={latest.status === "failed" ? "wa-warn" : ""}
@@ -1970,6 +2016,7 @@ function Workspace({
           )}
           {filePreview && markdown ? (
             <FileMarkdown
+              viewport={cm.viewport}
               path={name}
               text={source}
               imageSource={src => {
@@ -2042,6 +2089,7 @@ function Workspace({
                 sync={syncMark}
                 matches={matches}
                 restore={selection}
+                viewport={markdown ? cm.viewport : undefined}
                 apiRef={cm}
                 peers={peers.filter((p) => p.resource === current)}
               />
@@ -2239,8 +2287,23 @@ function Workspace({
     <div
       ref={root}
       onContextMenu={paneMenu.context}
-      onMouseDownCapture={sync.cancel}
-      onKeyDownCapture={sync.cancel}
+      // Keep the decorated text node alive while CodeMirror places the caret.
+      onMouseDownCapture={sync.cancelPending}
+      onClickCapture={sync.dismiss}
+      onKeyDownCapture={(event) => {
+        sync.dismiss();
+        // Floating windows consume shortcuts before they reach the window handler.
+        if (
+          event.key === "Enter" &&
+          (event.metaKey || event.ctrlKey) &&
+          !event.nativeEvent.isComposing &&
+          (event.target as HTMLElement).closest(".wa-near-build")
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          build();
+        }
+      }}
       className={"wa-desk wa-workspace" + (narrow ? " wa-narrow" : "")}
       onMouseDown={(e) => {
         const target = e.target as HTMLElement;
@@ -2742,21 +2805,12 @@ function Tree({
           }
         }}
         trash={s.tree?.trash || []}
-        fileActions={(n) =>
-          s.files[n] || outputs.includes(n)
-            ? [
-                {
-                  label: t("下载"),
-                  run: () => {
-                    const a = document.createElement("a");
-                    a.href = url(n);
-                    a.download = base(n);
-                    a.click();
-                  },
-                },
-              ]
-            : []
-        }
+        download={(n) => {
+          const a = document.createElement("a");
+          a.href = url(n);
+          a.download = base(n);
+          a.click();
+        }}
         footer={
           <>
             <div className="wa-tree-head wa-tree-tools">

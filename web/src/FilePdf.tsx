@@ -20,7 +20,7 @@ export function FileTitle({ title }: Pick<FileBar, "title">) {
   );
 }
 
-export type FilePdfProps = { url: string; title: string; size?: number; bar?: FileBar };
+export type FilePdfProps = { url: string; title: string; size?: number; bar?: FileBar; linkPage?: {page?:number} };
 
 export function FilePdf(props: FilePdfProps) {
   return <Preview key={props.url} {...props} />;

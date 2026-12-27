@@ -11,6 +11,7 @@ import { useDesk, type EntryAction } from "./workspaceUI";
 import { ReadingGroups, type GroupAnchor } from "./ReadingGroups";
 import { arrangeGroup, arrangeStrip, nextColor, tabBlocks } from "./tabStrip";
 import { t } from "./locale";
+import { placeSubmenu } from "./menuInteraction";
 
 type Point = { clientX: number; clientY: number };
 type Grab = (
@@ -44,18 +45,7 @@ function GroupChoices({
   close: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const left =
-      rect.right + el.offsetWidth + 6 < innerWidth
-        ? rect.right - 1
-        : rect.left - el.offsetWidth + 1;
-    el.style.left =
-      Math.max(6, Math.min(left, innerWidth - el.offsetWidth - 6)) + "px";
-    el.style.top =
-      Math.max(6, Math.min(rect.top - 4, innerHeight - el.offsetHeight - 6)) +
-      "px";
-  }, [rect]);
+  useLayoutEffect(() => placeSubmenu(ref.current!, rect), [rect]);
   return (
     <div
       ref={ref}

@@ -144,6 +144,7 @@ function resultLabel(status: string, count?: number) {
     failed:["failed", "操作失败"], check:["checks unsuccessful","检查未通过"],
     not_repository:["no repository here","未找到 Git 仓库"], authentication:["sign-in required","需要身份验证"],
     recovered:["recovered","已恢复"], declined:["declined","已拒绝"], empty:["no matches","未匹配"],
+    not_executed:["skipped","未执行"],
   };
   if (!labels[status]) return "";
   const label = labels[status][en?0:1];
@@ -179,7 +180,7 @@ export function OperationSummary(props: React.ComponentProps<typeof Operations>)
     labels.add(pair ? pair[en ? 0 : 1] : Object.hasOwn(named, item.name)
       ? t(named[item.name]) : en ? "Used tools" : "使用工具");
   }
-  const statuses = ["failed","authentication","check","declined","recovered","not_repository","empty"].filter(k=>counts.has(k));
+  const statuses = ["failed","authentication","check","declined","not_executed","recovered","not_repository","empty"].filter(k=>counts.has(k));
   const summary = statuses.map(k=>resultLabel(k,counts.get(k))).join(" · ");
   if (!labels.size) return null;
   const title = Array.from(labels, (label, i) => en && i && !/^[A-Z]{2}/.test(label) ? label[0].toLowerCase() + label.slice(1) : label).join(en ? ", " : "、");
@@ -223,7 +224,7 @@ function Operations({
 }: {
   items: Row[];
   url: string;
-  open: (item: Row) => void;
+  open: (item: Row, location?: Row) => void;
   fail: (message: string) => void;
 }) {
   const [selected, select] = useState<number | null>(null);
@@ -278,7 +279,7 @@ function Operations({
               <small role="status">{t("正在读取…")}</small>
             ))}
           {e.open && (
-            <button className="cx-text" onClick={() => open(e.open)}>
+            <button className="cx-text" onClick={() => open(e.open, e.open.location)}>
               {e.open.title}
             </button>
           )}
@@ -349,7 +350,7 @@ export function TurnDetails({
   run: Row;
   url: string;
   running: boolean;
-  open: (item: Row) => void;
+  open: (item: Row, location?: Row) => void;
   refresh: () => void;
   fail: (message: string) => void;
   children?: React.ReactNode;

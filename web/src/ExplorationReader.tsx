@@ -40,6 +40,7 @@ export function ExplorerReader({
   storage,
   focus,
   excerpt,
+  noteMenu,
   ask,
   act,
   context,
@@ -148,13 +149,14 @@ export function ExplorerReader({
     </>
   );
   if (["file", "unavailable"].includes(src.format)) {
-    return <FilePreview bar={{title, close}} name={src.filename || src.title} version={src.version}
+    return <FilePreview bar={{title, close, actions: noteMenu}} name={src.filename || src.title} version={src.version}
       target={{kind: "exploration", id: src.project || base.split("/").pop(), source: src.id}}
       download={url} />;
   }
   if (src.format === "metadata")
     return (
       <div className="ex-empty">
+        {noteMenu}
         <PaneClose close={close} corner />
         <BookOpen />
         <h2>{src.title}</h2>
@@ -228,7 +230,7 @@ export function ExplorerReader({
       {pdf ? (
         <div className="article-reader project-pdf">
           <PdfSource
-            bar={{ title }}
+            bar={{ title, actions: noteMenu }}
             closePane={close}
             tab={{ asset: src.id, filename: src.filename || src.title }}
             sourceUrl={url}
@@ -252,12 +254,13 @@ export function ExplorerReader({
           />
         </div>
       ) : src.format === "image" ? (
-        <FileImage key={src.id} name={src.title} url={url} bar={{ title, close }}
+        <FileImage key={src.id} name={src.title} url={url} bar={{ title, close, actions: noteMenu }}
           onError={() => E(tr("Image unavailable", "无法加载图片"))} />
       ) : (
         <>
-          <div className="ex-line ex-readerbar">
+          <div className="ex-line ex-readerbar" data-pane-drag>
             <FileTitle title={title} />
+            {noteMenu}
             <span className="ex-spacer" />
             {part && <>
               <Icon

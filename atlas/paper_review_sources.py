@@ -6,7 +6,7 @@ memberships, jobs or user notes.
 import json
 from datetime import datetime, timezone
 
-from .store import atomic, data_path, dump, require, sha
+from .store import AtlasError, atomic, data_path, dump, require, sha
 
 
 def _snapshot(c, s):
@@ -68,7 +68,7 @@ def original(c, s, p):
 
 
 def search(c, s, p):
-    from . import connectors
+    from . import connectors, fulltext, library
 
     snapshot = _snapshot(c, s)
     provider = p.get("provider")
@@ -87,22 +87,41 @@ def search(c, s, p):
     evidence = []
     for candidate in found:
         record = candidate["record"]
-        key = record.get("doi") or record.get("arxiv") or record.get("url") or dump(record)
+        match = library.DOI.search(str(record.get("doi") or ""))
+        doi = match.group().rstrip(".,").lower() if match else ""
+        key = doi or record.get("arxiv") or record.get("url") or dump(record)
         ident = "review_ref_" + sha(str(key).encode())[:24]
         entry = {
             "id": ident, "title": str(record.get("title", ""))[:1000],
             "authors": [str(name)[:160] for name in (record.get("authors") or [])[:12]],
             "date": str(record.get("published") or record.get("year") or ""),
-            "url": record.get("url") or ("https://doi.org/" + record["doi"] if record.get("doi") else ""),
+            "url": record.get("url") or ("https://doi.org/" + doi if doi else ""),
             "open_url": record.get("open_url") or "",
-            "doi": record.get("doi") or "", "arxiv": record.get("arxiv") or "",
+            "doi": doi, "arxiv": record.get("arxiv") or "",
             "provider": provider, "body": str(record.get("abstract") or "")[:6000],
             "abstract_truncated": len(str(record.get("abstract") or "")) > 6000,
             "category": "comparison", "retrieved_at": today,
         }
+        # Searches of multiple databases can return the same DOI. Don't lose
+        # the repository copy when later checking journal metadata.
+        previous = references.get(ident, {})
+        if entry["doi"] and entry["doi"] == previous.get("doi"):
+            if not entry["arxiv"]:
+                entry["arxiv"] = previous.get("arxiv") or ""
+            if entry["arxiv"] == (previous.get("arxiv") or "") and previous.get("open_url") and (
+                not entry["open_url"]
+                or connectors.repository_rank(previous["open_url"]) < connectors.repository_rank(entry["open_url"])
+            ):
+                entry["open_url"] = previous["open_url"]
+        if entry["arxiv"]:
+            try:
+                arxiv_url = fulltext.arxiv_pdf(*library.identity({"arxiv": entry["arxiv"]}))
+                entry["open_url"] = entry["open_url"] or arxiv_url or ""
+            except AtlasError:
+                entry["arxiv"] = ""
         references[ident] = entry
         evidence.append(entry)
-        items.append({k: v for k, v in entry.items() if k != "open_url"})
+        items.append(entry)
     query_source = {
         "id": query_id, "title": provider + ": " + query, "date": today,
         "body": "Performed bibliographic query; returned " + str(len(items)) + " records.",
@@ -116,7 +135,7 @@ def search(c, s, p):
 
 
 def read(c, s, p):
-    from . import connectors, formats
+    from . import formats, fulltext, io_wait, library, pdf_input
 
     snapshot = _snapshot(c, s)
     require(snapshot["paper_review"]["policy"] == "full", "此评价仅授权摘要，不能读取对照全文", 403)
@@ -131,10 +150,16 @@ def read(c, s, p):
         truncated = cached["truncated"]
     else:
         downloaded = snapshot.setdefault("review_downloads", [])
-        url = reference.get("open_url") or reference.get("url")
-        require(url, "此来源未提供原文地址")
-        content = connectors.download_open_pdf(url)
-        sections = formats.sections({"id": ident, "filename": "comparison.pdf"}, content)
+        ids, label = library.identity(reference)
+        result, content = fulltext.retrieve(
+            {**reference, "ids": ids, "label": label, "year": reference["date"][:4]},
+            io_wait.job_check.get(), providers=snapshot["external_sources"],
+        )
+        require(content, result.get("message") or "此来源未提供公开原文", 422)
+        try:
+            sections = formats.sections({"id": ident, "filename": "comparison.pdf"}, content)
+        finally:
+            pdf_input.close(content)
         truncated = sum(len(section["body"]) for section in sections) > 2_000_000
         parts = []
         budget = 2_000_000
@@ -149,7 +174,7 @@ def read(c, s, p):
                 budget -= len(text)
                 parts.append({
                     "id": f"{ident}:p{page + 1}:c{chunk + 1}",
-                    "title": reference["title"], "url": reference.get("url") or url,
+                    "title": reference["title"], "url": result["url"],
                     "date": reference.get("date", ""), "page": page,
                     "body": text, "category": "comparison_fulltext",
                 })

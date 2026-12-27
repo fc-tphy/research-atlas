@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Response
+from fastapi import BackgroundTasks, Body, Response
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import (
@@ -25,7 +25,7 @@ from . import (
     research_kernels as editor_kernels,
 )
 from .http_commands import AtlasRouter
-from .store import AtlasError, db, get, require, set_setting, setting, sha, uid
+from .store import AtlasError, db, dump, get, require, set_setting, setting, sha, uid
 
 router = AtlasRouter(prefix="/api/v1/research-space")
 
@@ -343,6 +343,23 @@ def tree(pid: str, path: str = "", folder_key: str | None = None):
     with db() as c:
         access.check_folder(space.binding(c, pid), folder_key)
         return space.children(c, pid, path)
+
+
+@router.post("/{pid}/tree/branches")
+def tree_branches(pid: str, paths: list[str], folder_key: str = Body(...), known: str = Body("")):
+    """Refresh all visible branches together, using the same folder checks as tree()."""
+    rows = {}
+    with db() as c:
+        access.check_folder(space.binding(c, pid), folder_key)
+        for path in dict.fromkeys(paths):
+            try:
+                rows[path] = space.children(c, pid, path)
+            except AtlasError as exc:
+                if exc.status != 404:
+                    raise
+                rows[path] = []  # A branch may have been removed outside Atlas.
+    snapshot = sha(dump(rows).encode())
+    return {"unchanged": True} if snapshot == known else {"snapshot": snapshot, "branches": rows}
 
 
 @router.get("/{pid}/locations")

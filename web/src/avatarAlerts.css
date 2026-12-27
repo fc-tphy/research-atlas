@@ -159,7 +159,8 @@
 .chat-verification > bdi { font-weight:600; }
 .chat-verification small[role=alert] { color:var(--danger); }
 .chat-verification > div:empty { display:none; }
-.chat-verification.rs-request > div {grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));}
+.chat-verification.rs-request > div {grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));}
+.chat-verification.rs-request > div > button:nth-child(3):last-child { grid-column:1/-1; }
 
 .brand { position:relative; }
 .brand > .avatar-count { border:0; cursor:pointer; z-index:1; }

@@ -2,7 +2,9 @@ import { FilePreview } from "./FilePreview";
 import { FileTitle, type FilePdfProps } from "./FilePdf";
 import { useReaderPosition } from "./readerPosition";
 import { cropPng, usePdfChat } from "./pdfChat";
-import { contentLanguage, selectedText, useDesk } from "./workspaceUI";
+import { contentLanguage, fileChatAction, selectedText, useDesk } from "./workspaceUI";
+import { copyAction, pageCopyActions } from "./MenuOptions";
+import { usePdfRasterWidth } from "./usePdfRasterWidth";
 import { papers, type Paper, useAppearance, useFileSurface, usePdfSurface } from "./appearance";
 import { t as tr, versionLabel } from "./locale";
 import React, {
@@ -17,8 +19,8 @@ import React, {
 import { flushSync } from "react-dom";
 import * as pdfjs from "pdfjs-dist";
 import type { TextContent } from "pdfjs-dist/types/src/display/api";
-import { pdfFrame, publishPdfFrame, pdfPixelRatio, acquireSourceFile, projectRevision } from "./pdfDocument";
-import { leaveProject, returnToProject, rememberPage, takeProjectText, takeSurface, type PageText } from "./pdfHandoff";
+import { pdfFrame, publishPdfFrame, pdfPixelRatio, pdfScrollLead, pdfWarmEdge, acquireSourceFile, projectRevision } from "./pdfDocument";
+import { leaveProject, returnToProject, rememberPage, takeProjectText, peekSurfaceText, takeSurface, type PageText } from "./pdfHandoff";
 import { usePdfPinch } from "./usePdfPinch";
 import { turnPdfPage } from "./PaneHandoff";
 import MarkdownIt from "markdown-it";
@@ -105,19 +107,17 @@ function paintPage(page: pdfjs.PDFPageProxy, view: pdfjs.PageViewport, canvas: H
 // overlap first-page painting with the workspace mount. Recheck the actual
 // size before adopting it, including when the user has changed displays.
 let projectWidth = 0;
-function startFirstPage(page: pdfjs.PDFPageProxy, revision?: string) {
-  if (!projectWidth) return;
-  const base = page.getViewport({ scale: 1 });
-  const view = page.getViewport({ scale: projectWidth / base.width });
+let libraryView: { width: number; rotation: number } | undefined;
+function startFirstPage(page: pdfjs.PDFPageProxy, revision?: string, width = projectWidth, turn = 0) {
+  if (!width) return;
+  const rotation = (page.rotate + turn) % 360;
+  const base = page.getViewport({ scale: 1, rotation });
+  const view = page.getViewport({ scale: width / base.width, rotation });
   const ratio = pdfPixelRatio(view);
   const w = Math.round(view.width * ratio), h = Math.round(view.height * ratio);
   if (w * h > 8_000_000) return;
   const recent = revision ? returnToProject(revision, view, w, h) : undefined;
-  const bitmap = recent || document.createElement("canvas");
-  if (!recent) {
-    bitmap.width = w;
-    bitmap.height = h;
-  }
+  const bitmap = recent || pdfFrame(w, h);
   const task = recent ? undefined : paintPage(page, view, bitmap, ratio);
   let failed = false;
   let cancelled = false;
@@ -158,8 +158,9 @@ function preparePdf(url: string, page: number, keepWarm: boolean, size?: number,
   const started = source.file.promise.then(async (doc) => {
     if (prepared !== ticket) return;
     const target = page > 0 && page < doc.numPages ? page + 1 : 1;
+    const requested = doc.getPage(target);
     if (target !== 1) void doc.getPage(1).catch(() => {});
-    const visible = await doc.getPage(target);
+    const visible = await requested;
     if (prepared !== ticket || document.hidden) return;
     if (target === 1) {
       const first = visible.getViewport({ scale: 1 });
@@ -169,9 +170,11 @@ function preparePdf(url: string, page: number, keepWarm: boolean, size?: number,
     // awaiting it. The reader adopts only an exact viewport match.
     const project = !keepWarm && target === 1 && url.startsWith("/api/v1/research-space/");
     const revision = project ? projectRevision(doc) : undefined;
-    const text = takeProjectText(revision);
+    const text = keepWarm ? peekSurfaceText(visible) : takeProjectText(revision);
     ticket.glyphs = { page: visible, result: text ? Promise.resolve(text) : loadGlyphs(visible) };
     if (project) ticket.paint = startFirstPage(visible, revision);
+    else if (keepWarm && !text && libraryView)
+      ticket.paint = startFirstPage(visible, undefined, libraryView.width, libraryView.rotation);
     ticket.text = ticket.paint?.text(ticket.glyphs.result);
     ticket.links = visible.getAnnotations({ intent: "display" }).catch(() => []);
   }).catch(() => {});
@@ -269,6 +272,7 @@ function PdfPage({
   libraryPage,
   number,
   width,
+  rasterWidth,
   zoom,
   rotation,
   region,
@@ -325,7 +329,7 @@ function PdfPage({
   const displayed = useRef<typeof paint>(null);
   const ready = !!paint;
   const viewport = paint?.frame.view;
-  const size = viewport ? [viewport.width, viewport.height] : [width * zoom, width * zoom * 1.3];
+  const size = viewport ? [viewport.width, viewport.height] : [rasterWidth, rasterWidth * 1.3];
   const late = lateLinks && lateLinks.view === viewport ? lateLinks.links : undefined;
   const links = late ?? paint?.frame.links ?? [];
   usePdfTextSelection(host, ready && !drawing);
@@ -374,7 +378,7 @@ function PdfPage({
       const rot = (page.rotate + rotation) % 360;
       const base = page.getViewport({ scale: 1, rotation: rot });
       const view = page.getViewport({
-        scale: (width * zoom) / base.width,
+        scale: rasterWidth / base.width,
         rotation: rot,
       });
       onPageRatio(
@@ -392,34 +396,30 @@ function PdfPage({
         // This imperatively owned surface can move from the old pane without
         // copying a full Retina page or retaining a React tree.
         const reused = libraryPage ? takeSurface(page, view, w, h) : null;
-        const early = ticket?.paint?.take(view, w, h);
+        if (reused) ticket?.paint?.cancel();
+        const early = reused ? undefined : ticket?.paint?.take(view, w, h);
         if (early && !rows?.length) stagedText = ticket.text;
         if (ticket) ticket.paint = undefined;
         restored = !!early && !early.task;
         render = early?.task;
-        bitmap = reused?.bitmap ?? early?.bitmap ?? document.createElement("canvas");
-        if (!reused && !early) {
-          bitmap.width = w;
-          bitmap.height = h;
-        }
+        bitmap = reused?.bitmap ?? early?.bitmap ?? pdfFrame(w, h);
         bitmap.style.cssText = "visibility:hidden";
         bitmap.style.width = view.width + "px";
         bitmap.style.height = view.height + "px";
-        host.current.prepend(bitmap);
-        cv.current = bitmap;
         if (reused) {
+          if (ticket) endPreview?.();
+          host.current.prepend(bitmap);
+          cv.current = bitmap;
           glyphs.current = { page, result: Promise.resolve(reused.textResult) };
           setFrame(reused);
           return;
         }
-      } else {
-        bitmap = pdfFrame(cv.current, w, h);
-        if (bitmap !== cv.current) scratch = bitmap;
-      }
+      } else bitmap = pdfFrame(w, h);
+      scratch = bitmap;
       if (!restored) render ??= paintPage(page, view, bitmap, ratio);
       // The mounted reader owns its own lease now. Release the temporary one
       // so a quick switch to code doesn't pin the previous PDF for 500 ms.
-      if (ticket && !libraryPage) endPreview?.();
+      if (ticket) endPreview?.();
       // Fetch glyphs during rasterization. A malformed text stream should
       // still leave the image and PDF links usable.
       if (glyphs.current?.page !== page) {
@@ -435,7 +435,15 @@ function PdfPage({
       // Never expose a partly rendered scratch canvas or replace an existing
       // selection during zoom. Keep aria-busy until hit testing is ready.
       const pixels = Promise.resolve(render?.promise).then(() => {
-        if (!alive || displayed.current || cv.current !== bitmap ||
+        if (!alive || !host.current) return;
+        // Adopt the completed first frame directly, without copying its
+        // bitmap or switching font sets during an in-flight render.
+        if (!cv.current) {
+          host.current.prepend(bitmap);
+          cv.current = bitmap;
+          scratch = undefined;
+        }
+        if (displayed.current || cv.current !== bitmap ||
             !host.current?.contains(bitmap)) return;
         host.current.style.setProperty("--pdf-first-height", view.height + "px");
         bitmap.style.visibility = "visible";
@@ -465,7 +473,7 @@ function PdfPage({
       });
       const commit = () => {
         setFrame(next);
-        if (native && !libraryPage && !rows?.length) {
+        if (native && !rows?.length) {
           E("");
           present({ frame: next, text: native });
         }
@@ -486,7 +494,7 @@ function PdfPage({
       alive = false;
       render?.cancel();
     };
-  }, [doc, number, width, zoom, rotation, onPageRatio, libraryPage]);
+  }, [doc, number, rasterWidth, rotation, onPageRatio, libraryPage]);
   useLayoutEffect(() => {
     if (!frame) return;
     let alive = true;
@@ -1195,8 +1203,9 @@ function PdfPageField({
 }
 // Research and manuscript PDFs use the same page layout, without importing
 // project files into the library or requesting its annotation endpoints.
-export function ProjectPdf({ url, title, size, bar }: FilePdfProps) {
+export function ProjectPdf({ url, title, size, bar, linkPage }: FilePdfProps) {
   const position = useReaderPosition();
+  const focus = useMemo(() => linkPage?.page ? {pdf_page_index:linkPage.page-1} : undefined, [linkPage]);
   return (
     <div className="article-reader project-pdf" aria-label={title}>
       <PdfSource
@@ -1205,6 +1214,7 @@ export function ProjectPdf({ url, title, size, bar }: FilePdfProps) {
         closePane={bar?.close}
         sourceUrl={url}
         {...position}
+        focus={focus}
         evidenceActions={[]}
       />
     </div>
@@ -1216,6 +1226,7 @@ export function PdfSource({
   sourceUrl,
   overlay,
   evidenceActions,
+  ask,
   askSelection,
   insertExcerpt,
   savePdf,
@@ -1386,6 +1397,11 @@ export function PdfSource({
   function removeMark(mark: PdfMark) {
     removeMarks([mark]);
   }
+  function findInPdf(term: string) {
+    F(term);
+    S("find");
+    void search(term);
+  }
   function openSelectionMenu(pick: any, x: number, y: number) {
     if (pick !== currentPick.current || !scroller.current) return;
     references.dismiss();
@@ -1394,6 +1410,10 @@ export function PdfSource({
       x,
       y,
       actions: [
+        ...(pick.quote ? [
+          copyAction(tr("复制"), pick.quote),
+          { label: tr("在 PDF 中查找"), run: () => findInPdf(pick.quote) },
+        ] : []),
         { label: tr("添加高亮"), run: () => saveMark(pick, "highlight") },
         { label: tr("添加下划线"), run: () => saveMark(pick, "underline") },
         { label: tr("添加边框"), run: () => saveMark(pick, "area") },
@@ -1407,6 +1427,7 @@ export function PdfSource({
           label: tr("发送到 AI 对话"),
           run: () => askSelection(pick, !pick.quote),
         },
+        ...pageCopyActions(tab.filename, pick.pdf_page_index + 1),
       ],
     });
   }
@@ -1529,9 +1550,14 @@ export function PdfSource({
     continuous = pos.mode !== "single",
     mark = selection || (focus !== dismissedFocus ? focus : null);
   const defaultRatio = useRef(firstRatio);
+  const rasterWidth = usePdfRasterWidth(width * zoom, doc, pos.zoom ?? 1, rotation);
   useLayoutEffect(() => {
     if (doc && sourceUrl?.startsWith("/api/v1/research-space/") && width > 0) projectWidth = width;
   }, [doc, sourceUrl, width]);
+  useLayoutEffect(() => {
+    // Keep just a geometry hint. Never hold the document, canvas or text.
+    if (doc && !sourceUrl && rasterWidth > 0) libraryView = { width: rasterWidth, rotation };
+  }, [doc, sourceUrl, rasterWidth, rotation]);
   const recordRatio = useCallback(
     (n: number, ratio: number) => {
       if (Math.abs(ratio - defaultRatio.current) > 0.0001)
@@ -1539,9 +1565,12 @@ export function PdfSource({
     },
     [],
   );
-  function pageHeight(n: number) {
+  function pageAspect(n: number) {
     const ratio = ratios[n] ?? firstRatio;
-    return width * zoom * (rotation % 180 ? 1 / ratio : ratio) + 10;
+    return rotation % 180 ? 1 / ratio : ratio;
+  }
+  function pageHeight(n: number) {
+    return width * zoom * pageAspect(n) + 10;
   }
   useEffect(() => {
     if (!mark || editingNote || compose) return;
@@ -1629,11 +1658,16 @@ export function PdfSource({
       W(el.clientWidth);
       setAvailableHeight(el.clientHeight);
     }
+    let lastWidth = el.clientWidth, lastHeight = el.clientHeight;
     const ro = new ResizeObserver(([e]) => {
       // A hidden tab must not resize the PDF to a one-pixel page.
       if (!e.contentRect.width || !e.contentRect.height) return;
-      W(Math.floor(e.contentRect.width));
-      setAvailableHeight(Math.floor(e.contentRect.height));
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h || (w === lastWidth && h === lastHeight)) return;
+      lastWidth = w;
+      lastHeight = h;
+      // Commit page geometry and restore the anchor in this resize frame.
+      flushSync(() => { W(w); setAvailableHeight(h); });
     });
     ro.observe(scroller.current);
     return () => ro.disconnect();
@@ -1646,24 +1680,30 @@ export function PdfSource({
   const coast = useRef(0);
   useEffect(() => () => clearTimeout(coast.current), []);
   function trackMotion(delta: number, height: number) {
-    const distance = Math.abs(delta);
-    if (distance > height || !continuous) {
+    if (!delta) return;
+    const next = pdfScrollLead(delta, height);
+    if (!next || !continuous) {
       clearTimeout(coast.current);
       setTravel(0);
       return;
     }
-    if (!travel && distance < 12) return;
-    const next = Math.min(1536, Math.ceil(distance / 32) * 224);
+    // Keep the warm edge through brief pauses and direction changes.
     if (next > travel) setTravel(next);
     clearTimeout(coast.current);
-    coast.current = window.setTimeout(() => setTravel(0), 160);
+    coast.current = window.setTimeout(() => setTravel(0), 300);
   }
+  // scrollTop is quantized by the display scale. Do not feed that rounding
+  // back into the next frame's resize, or a long drag creeps down the page.
+  const restoredAnchor = useRef<{ page: number; top: number; fraction: number } | undefined>(undefined);
   function recordScroll(el: HTMLDivElement, magnification?: number) {
     if (!el.childElementCount || !el.clientWidth || !el.clientHeight) return;
+    const anchor = restoredAnchor.current;
+    const anchored = magnification == null && anchor?.top === el.scrollTop;
+    if (!anchored) restoredAnchor.current = undefined;
     references.dismiss();
     let n = page;
     if (continuous) {
-      if (magnification == null)
+      if (magnification == null && !anchored)
         trackMotion(el.scrollTop - (getPos().scroll || 0), el.clientHeight);
       const line = el.scrollTop + 1;
       let low = 0, high = el.children.length;
@@ -1677,7 +1717,8 @@ export function PdfSource({
       if (visible !== n) V(n);
     }
     const row = el.children[continuous ? n : 0] as HTMLElement;
-    const fraction = clamp((el.scrollTop - (continuous ? row.offsetTop : 0)) /
+    const fraction = anchored && anchor.page === n ? anchor.fraction :
+      clamp((el.scrollTop - (continuous ? row.offsetTop : 0)) /
       (row.getBoundingClientRect().height || pageHeight(n)));
     const samePage = n === page && visible === page && magnification == null && nav !== "open";
     const bounds = samePage && continuous ? paintBounds(fraction) : null;
@@ -1754,6 +1795,8 @@ export function PdfSource({
           ? legacy
           : 0;
     el.scrollTop = top + within;
+    restoredAnchor.current = Math.abs(el.scrollTop - top - within) <= 1
+      ? { page, top: el.scrollTop, fraction: within / height } : undefined;
     el.scrollLeft = fit === "custom" ? pos.x || 0 : 0;
     restored.current = true;
   }, [sizing, ratios]);
@@ -1836,7 +1879,7 @@ export function PdfSource({
     jump(target, y - inset / pageHeight(target));
   }, navigation, sourceUrl ? undefined : result => insertExcerpt({asset_id:tab.asset, pdf_page_index:result.page, rects:[result.region],
     coordinates:"pdf-normalized", printed_page_label:labels?.[result.page], quote:""}, result.kind, result.number),
-    term => { F(term); S("find"); void search(term); });
+    findInPdf);
   function gotoPosition(n: number, fraction = 0) {
     rememberPosition();
     jump(n, fraction);
@@ -2055,18 +2098,23 @@ export function PdfSource({
   ];
   // Dormant page boxes provide exact scroll geometry. Share them across
   // scroll/annotation updates and only rebuild pages in the render window.
+  function pageBoxStyle(n: number) {
+    // Resizing a pane should not rebuild hundreds of offscreen React nodes.
+    return {
+      width: "calc(var(--pdf-box-width) * var(--pdf-pinch, 1))",
+      height: `calc(var(--pdf-box-width) * ${pageAspect(n)} * var(--pdf-pinch, 1) + 10px)`,
+    };
+  }
   const pageBoxes = useMemo(() => {
     if (!doc || !continuous) return [];
-    const boxWidth = `calc(${width * zoom}px * var(--pdf-pinch, 1))`;
     return Array.from({ length: doc.numPages }, (_, n) =>
-      <div key={n} data-page={n} style={{width:boxWidth,
-        height:`calc(${pageHeight(n) - 10}px * var(--pdf-pinch, 1) + 10px)`}} />);
-  }, [doc, continuous, width, zoom, rotation, firstRatio, ratios]);
+      <div key={n} data-page={n} style={pageBoxStyle(n)} />);
+  }, [doc, continuous, rotation, firstRatio, ratios]);
   const crop = usePdfChat(sourceUrl && !overlay ? tab.filename : "", undefined, E);
   if (sourceUrl && error && !doc)
     return (
       <>
-        <div className="afp-bar">
+        <div className="afp-bar" data-pane-drag>
           <FileTitle title={bar?.title || tab.filename} />
           <div className="afp-grow" />
           {bar?.actions}
@@ -2114,19 +2162,20 @@ export function PdfSource({
     // In that case cover both ends until the first scroll measurement.
     const known = fraction != null;
     const within = known ? clamp(fraction) * height : 0;
-    // A Retina neighbour can cost another full page of pixels and glyphs.
-    // Begin it as the edge approaches, keeping all intersecting pages.
-    // Never add more than one off-screen page at either end.
-    const ahead = Math.max(Math.min(travel, height * 0.8), Math.min(256, availableHeight * 0.25));
+    // A flick can expose the first seam before the very first scroll event
+    // has scheduled a raster. Warm that neighbour for small split panes only.
+    const smallSheet = rasterWidth * height * pdfPixelRatio({width:rasterWidth, height}) ** 2 < 2_500_000;
+    const idle = smallSheet ? Math.min(480, height * 0.75) : Math.min(256, availableHeight * 0.25);
+    const ahead = Math.max(travel, idle);
     let below = availableHeight - (known ? height - within : 0);
     while (below > 0 && lastPaint + 1 < doc.numPages)
       below -= pageHeight(++lastPaint);
     // At the end, a short last page may be anchored at the bottom.
     let above = Math.max(0, below) - within;
     while (above > 0 && firstPaint > 0) above -= pageHeight(--firstPaint);
-    if (above > -ahead && firstPaint > 0 &&
-        (travel || !known || Math.abs(anchor - settledPage) <= 1 || within > 2)) firstPaint--;
-    if (below > -ahead && lastPaint + 1 < doc.numPages) lastPaint++;
+    if (travel || !known || Math.abs(anchor - settledPage) <= 1 || within > 2)
+      firstPaint = pdfWarmEdge(firstPaint, -1, doc.numPages, -above, ahead, rasterWidth, pageHeight);
+    lastPaint = pdfWarmEdge(lastPaint, 1, doc.numPages, -below, ahead, rasterWidth, pageHeight);
     return { firstPaint, lastPaint };
   }
   const { firstPaint, lastPaint } = paintBounds(
@@ -2138,16 +2187,14 @@ export function PdfSource({
       <div
         key={n}
         data-page={n}
-        style={{
-          width: `calc(${width * zoom}px * var(--pdf-pinch, 1))`,
-          height: `calc(${pageHeight(n) - 10}px * var(--pdf-pinch, 1) + 10px)`,
-        }}
+        style={pageBoxStyle(n)}
       >
           <PdfPage
             libraryPage={!sourceUrl}
             {...{
               doc,
               width,
+              rasterWidth,
               zoom,
               rotation,
               region,
@@ -2302,13 +2349,43 @@ export function PdfSource({
         )}
         <div
           className="article-scroll pdf-scroll"
+          style={{ "--pdf-box-width": width * zoom + "px" } as React.CSSProperties}
           data-fit={fit}
           data-erasing={tool === "eraser" || undefined}
           {...eraser.handlers}
           ref={scroller}
           data-chat-crop={crop.active || undefined}
           onPointerDownCapture={eraser.handlers.onPointerDownCapture ?? crop.down}
-          onContextMenu={e => crop.menu(e)}
+          onContextMenu={e => {
+            const origin = e.currentTarget;
+            const target = e.target as Element;
+            const sheet = target.closest<HTMLElement>("[data-page]");
+            if (!sheet || !origin.contains(sheet) || e.defaultPrevented ||
+                target.closest("a,button,input,[role=menu]")) return;
+            const extra = [
+              ...pageCopyActions(tab.filename, Number(sheet.dataset.page) + 1),
+              {label: tr("适合页宽"), run: () => setPos({ fit: "width", zoom: 1 }), divider: true},
+              {label: tr("适合整页"), run: () => setPos({ fit: "page" })},
+            ];
+            if (crop.enabled) return crop.menu(e, extra, findInPdf);
+            const quote = selectedText(origin);
+            const send = ask && tab.work ? {
+              label: tr("发送到 AI 对话"),
+              run: () => ask(quote ? {text: tab.filename + "\n" + quote, consent: true}
+                : {originals: [{asset_id: tab.asset, work_id: tab.work, version_id: tab.version, name: tab.filename}]}),
+            } : fileChatAction(desk, origin, quote);
+            e.preventDefault();
+            e.stopPropagation();
+            references.dismiss();
+            desk.setMenu({origin, x: e.clientX, y: e.clientY, actions: [
+              ...(quote ? [
+                copyAction(tr("复制"), quote),
+                {label: tr("在 PDF 中查找"), run: () => findInPdf(quote)},
+              ] : []),
+              ...(send ? [send] : []),
+              ...extra,
+            ]});
+          }}
           data-reading-mode={continuous ? "continuous" : "single"}
           data-current-page={page}
           tabIndex={0}
@@ -2624,7 +2701,7 @@ function TextSource({
   return (
     <>
       <FloatingReadingTools>
-        <div className="source-toolbar source-text-tools">
+        <div className="source-toolbar source-text-tools" data-pane-drag>
           {identity}
           {parts.length > 1 && (
             <select
@@ -2807,17 +2884,19 @@ function TextSource({
             className="image-sheet"
             style={{ width: zoom * 100 + "%" }}
             onPointerDown={(e) => {
+              if (e.button !== 0 || e.ctrlKey || !e.isPrimary) return;
               start.current = point(e);
               e.currentTarget.setPointerCapture(e.pointerId);
             }}
+            onLostPointerCapture={() => { start.current = null; }}
             onPointerMove={(e) => {
-              if (!imgRegion && e.buttons === 1 && scroll.current) {
+              if (start.current && !imgRegion && e.buttons === 1 && scroll.current) {
                 scroll.current.scrollLeft -= e.movementX;
                 scroll.current.scrollTop -= e.movementY;
               }
             }}
             onPointerUp={(e) => {
-              if (!imgRegion || !start.current) return;
+              if (!imgRegion || !start.current || e.button !== 0) return;
               const a = start.current,
                 b = point(e);
               const anchor = {
@@ -3135,6 +3214,7 @@ export function ArticleReader({
           {...{
             bar,
             evidenceActions,
+            ask,
             askSelection,
             insertExcerpt,
             savePdf,
@@ -3159,7 +3239,7 @@ export function ArticleReader({
         />
       ) : (
         <FloatingReadingTools>
-          <div className="source-toolbar">{identity}</div>
+          <div className="source-toolbar" data-pane-drag>{identity}</div>
         </FloatingReadingTools>
       )}
       {info?.jobs

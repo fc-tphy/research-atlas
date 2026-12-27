@@ -6,6 +6,7 @@ import time
 
 import httpx
 
+from . import chat_approval
 from . import approval_memory as memory, live_context, native_host, public_web, site_accounts
 from .store import AtlasError, db, dump, now, require, sha, uid
 
@@ -263,6 +264,9 @@ def _wait(snapshot, request, check):
             if decision:
                 break
             time.sleep(0.35)
+            chat_approval.poll(check, ident)
+        if decision in ("superseded", "cancelled"):
+            return {**chat_approval.skipped(), "url": request["url"]}
         return {"status": "declined", "url": request["url"]}
     finally:
         with db(True) as c:

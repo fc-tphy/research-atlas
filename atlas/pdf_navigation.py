@@ -107,7 +107,7 @@ def cached(c, a):
 
 def coordinates(a, check=None):
     """Recover missing page geometry without reimporting a work or scheduling a review."""
-    from . import formats, library
+    from . import formats
     with db() as c:
         if previous(c, a):
             stored = c.execute("SELECT seq,body,data FROM extraction_sections WHERE asset=? ORDER BY seq",
@@ -116,7 +116,7 @@ def coordinates(a, check=None):
                 parts = [{"body": r["body"], "data": json.loads(r["data"])} for r in stored]
                 if all("reader_lines" in p["data"] for p in parts):
                     return parts
-    return formats.sections(a, library.asset_bytes(a), check)
+    return formats.asset_sections(a, check)
 
 
 def install_coordinates(c, a, parts):

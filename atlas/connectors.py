@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import io
 import ipaddress
 import json
 import os
@@ -17,7 +16,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from pathlib import Path
 
 import httpx
-from pypdf import PdfReader
+from . import pdf_input
 from .catalog import atom_categories
 from .library import ARXIV, DOI, authors_of, identity, import_record
 from .store import (
@@ -40,6 +39,22 @@ SECRETS = {
     "openalex": "ATLAS_OPENALEX_KEY",
     "unpaywall": "ATLAS_CONTACT_EMAIL",
 }
+
+
+def repository_rank(url):
+    """Prioritize repository links without treating a host name as proof of access."""
+    try:
+        host = (urlsplit(url or "").hostname or "").rstrip(".").lower()
+    except ValueError:
+        return 2
+    if host == "arxiv.org" or host.endswith(".arxiv.org"):
+        return 0
+    for domain in ("inspirehep.net", "pmc.ncbi.nlm.nih.gov", "europepmc.org",
+                   "hal.science", "zenodo.org", "biorxiv.org", "medrxiv.org",
+                   "openreview.net", "osf.io"):
+        if host == domain or host.endswith("." + domain):
+            return 1
+    return 2
 
 
 class Temporary(Exception):
@@ -77,7 +92,7 @@ def public_target(url, *, web=False):
     return public_targets(url, web=web)[0]
 
 
-def fetch(url, params=None, headers=None, limit=8_000_000, *, public=False, web=False):
+def fetch(url, params=None, headers=None, limit=8_000_000, *, public=False, web=False, pdf_sink=None):
     headers = {"User-Agent": "ResearchAtlas/1.2", **(headers or {})}
     from .network_routes import proxy_for, verified_tunnel
 
@@ -139,6 +154,19 @@ def fetch(url, params=None, headers=None, limit=8_000_000, *, public=False, web=
                     bearer = bool(re.search(r"(?:^|,)\s*Bearer(?:\s|$)", auth, re.I))
                     raise AtlasError("Website requires access", r.status_code, {"bearer": bearer})
                 require(r.is_success, f"来源返回 HTTP {r.status_code}", 502)
+                if pdf_sink is not None:
+                    # Stream originals to a private spool. For an HTML landing page
+                    # only the header is needed to find the linked PDF.
+                    pdf_sink.seek(0)
+                    pdf_sink.truncate()
+                    signature = b""
+                    async for chunk in r.aiter_bytes(256 * 1024):
+                        if len(signature) < 5:
+                            signature = (signature + chunk[:5])[:5]
+                        pdf_sink.write(chunk)
+                        if signature != b"%PDF-" and pdf_sink.tell() >= 1_000_000:
+                            break
+                    return None, r.headers
                 data = bytearray()
                 async for chunk in r.aiter_bytes():
                     data.extend(chunk)
@@ -410,20 +438,25 @@ def download_open_pdf(url):
             url = "https://" + url[7:]
         require(url not in seen, "原文地址重复重定向")
         seen.add(url)
-        content, headers = fetch(url, limit=64 * 1024**2, public=True)
+        with pdf_input.spool() as target:
+            content, headers = fetch(url, public=True, pdf_sink=target)
+            if content is None:
+                content = pdf_input.contents(target)
         if not content and headers.get("location"):
             url = urljoin(url, headers["location"])
             continue
-        if content.startswith(b"%PDF-"):
+        if content[:5] == b"%PDF-":
             try:
-                pages = len(PdfReader(io.BytesIO(content)).pages)
-            except Exception as exc:
-                raise AtlasError("来源返回的 PDF 无法读取") from exc
-            require(pages > 0, "来源返回空 PDF")
+                pdf_input.inspect(content)
+            except BaseException:
+                pdf_input.close(content)
+                raise
             return content
+        header = content[:1_000_000]
+        pdf_input.close(content)
         require(not followed_article, "来源未提供公开 PDF")
         page = ArticlePage()
-        page.feed(content[:1_000_000].decode("utf-8", errors="replace"))
+        page.feed(header.decode("utf-8", errors="replace"))
         require(page.pdf, "来源未提供公开 PDF")
         followed_article = True
         url = urljoin(url, page.pdf)

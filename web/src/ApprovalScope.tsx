@@ -11,24 +11,38 @@ export function consentLabel(scope: string) {
   }
 }
 
-export function ApprovalScope({ value, onChange, disabled, project }: {
+export function ApprovalScope({ value, onChange, disabled, project, siteControl }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   project?: string;
+  siteControl?: boolean;
 }) {
+  const zh = currentLanguage() === "zh";
+  const modifier = siteControl ? "site_action" : "project";
+  const duration = value === modifier ? "all_chats" : value;
   return (
-    <select
-      className="approval-scope"
-      aria-label={currentLanguage() === "zh" ? "授权期限" : "Permission duration"}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(e.currentTarget.value)}
-    >
-      <option value="once">{consentLabel("once")}</option>
-      <option value="conversation">{consentLabel("conversation")}</option>
-      {project && <option value="project">{project}</option>}
-      <option value="all_chats">{consentLabel("all_chats")}</option>
-    </select>
+    <>
+      <select
+        className="approval-scope"
+        aria-label={zh ? "授权期限" : "Permission duration"}
+        value={duration}
+        disabled={disabled}
+        onChange={(e) => onChange(e.currentTarget.value)}
+      >
+        {["once", "conversation", "all_chats"].map(scope =>
+          <option key={scope} value={scope}>{consentLabel(scope)}</option>
+        )}
+      </select>
+      {duration === "all_chats" && (project || siteControl) && (
+        <label className="approval-modifier">
+          <input type="checkbox" checked={value === modifier} disabled={disabled}
+            onChange={e => onChange(e.currentTarget.checked ? modifier : "all_chats")} />
+          {siteControl
+            ? zh ? "包括本站所有控件上的同类操作" : "Include this action on all controls on this site"
+            : project}
+        </label>
+      )}
+    </>
   );
 }

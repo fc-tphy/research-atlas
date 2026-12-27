@@ -1,18 +1,6 @@
 .shell > main:has(.wa-desk) {
   overflow: hidden;
 }
-/* A wide chat dock must still leave room for the tree and both document panes. */
-@media (min-width: 901px) {
-  .shell.has-assistant:has(> main .wa-workspace) {
-    grid-template-columns:
-      var(--nav-track, 52px) minmax(0, 1fr)
-      clamp(
-        240px,
-        var(--module-ai-width),
-        calc(100% - var(--nav-track, 52px) - 704px)
-      );
-  }
-}
 .shell[data-top-hidden="false"] .wa-top .assistant-toggle {
   display: none;
 }
@@ -659,6 +647,9 @@
   border-radius: 0 5px 5px 0;
   border-left-color: color-mix(in srgb, var(--on-accent) 32%, transparent);
 }
+.wa-build-root {
+  max-width: 14ch;
+}
 .wa-desk .wa-build button:is(:hover, [aria-expanded=true], :focus-visible) {
   background: color-mix(in srgb, var(--green) 86%, var(--on-accent));
   color: var(--on-accent);
@@ -987,9 +978,9 @@
     padding-inline: 2px;
   }
 }
-.wa-code .cm-line.wa-sync-line,
+.wa-code .cm-content .cm-line.wa-sync-line,
 .wa-visual .wa-block.wa-sync-line {
-  background: rgb(243 167 37 / 24%);
+  background-color: rgb(243 167 37 / 27%);
   box-shadow: inset 3px 0 #ee9a1a;
 }
 .wa-editor .wa-hit {
@@ -998,7 +989,7 @@
   border-radius: 2px;
 }
 .wa-editor .wa-hit-current,
-.wa-editor .wa-sync-word {
+.wa-editor .cm-line .wa-sync-word {
   color: #281806;
   background: #ffad45;
   outline: 1px solid #ac5500;
@@ -1486,6 +1477,10 @@
 .wa-compile svg.lucide {
   width: 14px;
   height: 14px;
+}
+.wa-compile .wa-compile-hint {
+  font-size: 12px;
+  color: var(--soft);
 }
 .wa-compile-buttons {
   justify-content: flex-end;

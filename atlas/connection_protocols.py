@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import cli_setup, io_wait
-from .network_routes import cli_proxy_env, proxy_for
+from .network_routes import cli_process_env, model_proxy_for as proxy_for
 from .store import AtlasError, data_path, require
 
 
@@ -154,7 +154,7 @@ def claude_status(command):
     folder.mkdir(parents=True, exist_ok=True)
     try:
         status = subprocess.run([command, "auth", "status"], cwd=folder,
-            env={**os.environ, **cli_proxy_env(), "PATH": str(Path(command).parent) + os.pathsep + os.environ.get("PATH", os.defpath)},
+            env={**cli_process_env(), "PATH": str(Path(command).parent) + os.pathsep + os.environ.get("PATH", os.defpath)},
             stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=6)
         record = json.loads(status.stdout)
     except (ValueError, OSError, subprocess.TimeoutExpired):
@@ -172,7 +172,7 @@ def login(target, check):
     command = target["cli_path"]
     folder = data_path("runtime/protocol-check")
     folder.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, **cli_proxy_env(), "PATH": str(Path(command).parent) + os.pathsep + os.environ.get("PATH", os.defpath)}
+    env = {**cli_process_env(), "PATH": str(Path(command).parent) + os.pathsep + os.environ.get("PATH", os.defpath)}
 
     async def sign_in():
         proc = await asyncio.create_subprocess_exec(command, *args, cwd=folder, env=env,

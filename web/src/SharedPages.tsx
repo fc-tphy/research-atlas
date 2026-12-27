@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import { Plus, Search } from "lucide-react";
 import { ResourceCollection } from "./workspaceUI";
 import { t } from "./locale";
@@ -61,7 +62,7 @@ export function GlobalSearch({ open, close, quick }: any) {
           }}
           render={(r) => (
             <div className="hit">
-              <strong>{r.title}</strong>
+              <strong>{r.kind === "work" ? <WorkTitle text={r.title} /> : r.title}</strong>
               <small>
                 {L(r.kind)} · {L(r.category)}
                 {r.page != null ? " · PDF " + (r.page + 1) : ""}

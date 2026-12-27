@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import { counterpart, preview, buildPrefix } from "./writingLayout";
 import { isTeX } from "./writingFigures";
-import { sourcePosition, textHint, type TextHint } from "./writingSyncText";
+import { sourceAnchor, sourcePosition, type TextHint } from "./writingSyncText";
 import { tr } from "./writingUtils";
 
 type Target = {
@@ -20,6 +20,7 @@ type Target = {
 };
 
 export function useWritingSync({
+  mid,
   layout,
   setLayout,
   manuscript,
@@ -35,11 +36,24 @@ export function useWritingSync({
   const [hint, setHint] = useState("");
   const pending = useRef(0);
   const generation = useRef(0);
-  function cancel() {
+  function cancelPending() {
     window.clearTimeout(pending.current);
     generation.current++;
   }
-  useLayoutEffect(() => cancel, [layout, pdf?.id, manuscript?.digest, dirty]);
+  function dismiss() {
+    cancelPending();
+    if (target) setTarget(null);
+    if (hint) setHint("");
+  }
+  // Saving the same draft or polling the build list must not discard a
+  // double-click while SyncTeX is running. Never restore a stale layout.
+  const latest = useRef({layout, manuscript, preferred});
+  useLayoutEffect(() => {
+    latest.current = {layout, manuscript, preferred};
+  });
+  const visibleTabs = JSON.stringify(layout.panes.map(p => [p.id, p.tab]));
+  // A successful jump can itself open a pane. Keep its new highlight.
+  useLayoutEffect(() => cancelPending, [mid, visibleTabs, pdf?.id]);
   useEffect(() => {
     if (!target && !hint) return;
     const timer = window.setTimeout(() => {
@@ -49,34 +63,44 @@ export function useWritingSync({
     return () => window.clearTimeout(timer);
   }, [target, hint]);
 
-  function locate(origin: string, payload, hint?: TextHint, output = preview) {
-    cancel();
+  function locate(origin: string, payload, hint?: TextHint, output = preview, fallback?: {name:string; line:number; column:number}) {
+    cancelPending();
     const buildId = output === preview ? pdf?.id : manuscript.builds.output_ids?.[output.slice(buildPrefix.length)];
-    if (!buildId) return;
+    if (!buildId) {
+      setHint(tr("Compile this file to enable PDF sync", "编译此文件后可与 PDF 互相定位"));
+      return;
+    }
     const ticket = generation.current;
     async function resolve() {
       try {
-        const drafts = dirty ? (payload.name ? {[payload.name]:manuscript.texts[payload.name]} :
-          Object.fromEntries(Object.entries(manuscript.texts).filter(([name]) => isTeX(name)))) : undefined;
-        const result = await request({ op: "sync", build: buildId, allow_stale:true, drafts, ...payload });
+        const sync = (p) => {
+          const drafts = dirty ? (p.name ? {[p.name]:manuscript.texts[p.name]} :
+            Object.fromEntries(Object.entries(manuscript.texts).filter(([name]) => isTeX(name)))) : undefined;
+          return request({ op: "sync", build: buildId, allow_stale:true, drafts, ...p });
+        };
+        const result = await sync(payload).catch(error => {
+          if (ticket !== generation.current || !fallback || ![400,404,409].includes(error.status)) throw error;
+          return sync(fallback);
+        });
         if (ticket !== generation.current) return;
-        const path = result.name ? manuscript.files[result.name]?.id : output;
+        const {layout: current, manuscript: live, preferred: slot} = latest.current;
+        if (result.name && typeof live.texts[result.name] === "string")
+          Object.assign(result, sourcePosition(live.texts, result.name, result.line, hint, pdf?.entry));
+        const path = result.name ? live.files[result.name]?.id : output;
         if (
           !path ||
-          (result.name && manuscript.texts[result.name] === undefined)
-        )
+          (result.name && live.texts[result.name] === undefined)
+        ) {
+          setHint(tr("Source unavailable. Recompile to sync", "源文件不可用，请重新编译后定位"));
           return;
-        const next = counterpart(layout, origin, path, manuscript, preferred);
+        }
+        const next = counterpart(current, origin, path, live, slot);
         if (result.name) {
-          Object.assign(
-            result,
-            sourcePosition(manuscript.texts[result.name], result.line, hint),
-          );
           reveal([result.name]);
         }
         setHint("");
         setTarget({ ...result, hint, path, slot: next.slot, build: buildId });
-        if (next.layout !== layout) setLayout(next.layout);
+        if (next.layout !== current) setLayout(next.layout);
       } catch (error) {
         if (ticket !== generation.current) return;
         setHint(
@@ -91,14 +115,13 @@ export function useWritingSync({
   }
 
   function fromSource(slot: string, name: string, offset: number) {
-    const before = manuscript.texts[name].slice(0, offset);
-    const line = before.split("\n").length;
-    const column = before.length - before.lastIndexOf("\n") - 1;
+    const { anchor, hint, fallback } = sourceAnchor(manuscript.texts, name, offset, pdf?.entry);
     locate(
       slot,
-      { name, line, column },
-      textHint(manuscript.texts[name], offset),
+      anchor,
+      hint,
       layout.tabs.find(t => t.path === manuscript.files[name]?.id)?.texPeer || preview,
+      fallback,
     );
   }
 
@@ -139,5 +162,5 @@ export function useWritingSync({
       ? target
       : null;
   }
-  return { cancel, locate, doubleClick, mark, hint, stale };
+  return { cancelPending, dismiss, locate, doubleClick, mark, hint, stale };
 }

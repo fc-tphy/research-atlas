@@ -1,9 +1,13 @@
+import { ChatText } from "./ChatText";
+import { visiblePoll } from "./visiblePoll";
+import { moveInMenu } from "./menuInteraction";
 import { TransferStatus } from "./ActionPermissions";
 import { Nearby, NearbyTitle, atButton } from "./Nearby";
 import { ChatQuestions, QuestionHistory, replyText } from "./ChatQuestions";
 import { ThemeProposal } from "./appearance";
 import { imagePalette } from "./imagePalette";
 import { useScreenRuntime } from "./runtimeScreen";
+import { permissionScreen, usePermissionScreen } from "./permissionScreen";
 import { editorScreen, sharedFrame, useLiveEditor, useSharing, stopSharing } from "./liveContext";
 import { LocationRequest, openFileAccess } from "./ResearchAccessPanel";
 import { notifyConnections, openModelSettings, useConnections, useModelCatalog } from "./modelCatalog";
@@ -41,7 +45,7 @@ import {
 import { api, ErrorLine, L, Row, stamp, useLoad } from "./shared";
 import { AccountLimits, ConversationUsage, dollars } from "./ChatUsage";
 import { authenticationHint, OperationSummary, TurnDetails } from "./TurnDetails";
-import { AddSelectionToChat, ChatQuotes, mergeQuotes } from "./ChatQuotes";
+import { AddSelectionToChat, ChatQuotes, copyChatMath, mergeQuotes, rememberMessage, selectedMathText } from "./ChatQuotes";
 import {
   ChatDraft,
   draftEntry,
@@ -457,9 +461,8 @@ function SentFiles({ message, base, steer = "" }: {message: Row; base:string; st
   </div>
 }
 
-function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, question, onReply, replyDisabled, latest }: any) {
-  const [copied, CopyOK] = useState(false),
-    [continuing, Continuing] = useState(false);
+function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, question, onReply, replyDisabled, onContinue, latest }: any) {
+  const [copied, CopyOK] = useState(false);
   const running = busy(r.status);
   const answer = r.answer || (running ? r.stream : r.partial);
   const steers = new Map<string, Row>((r.steers || []).map((m: Row) => [m.id, m]));
@@ -468,7 +471,14 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
     ...(answer ? [{ key: "answer", text: answer }] : []),
   ];
   const activity: Row[] = r.activity || [];
-  const accountStep = latest && !activity.some(e => e.kind === "approval" && !e.decision && running)
+  const destinations = new Map<string, Row>();
+  for (const { open: item } of activity) {
+    if (!item?.id) continue;
+    const previous = destinations.get(item.id);
+    if (!previous?.location || item.location?.page != null) destinations.set(item.id, item);
+  }
+  const pendingApprovals = activity.filter(e => e.kind === "approval" && !e.decision && running);
+  const accountStep = latest && !pendingApprovals.length
     ? activity.slice().reverse().find(e => e.auth_hint || e.service === "browser" ||
         ["site_browser", "online_request", "forge_request", "git_workspace"].includes(e.name))
     : null;
@@ -489,8 +499,8 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
   return (
     <article className="cx-turn" data-run={r.id}>
       <ChatQuotes quotes={r.message_quotes} />
-      <div className="cx-user" lang={contentLanguage(r.prompt)} data-quote-role="user" data-quote-id={r.id}>
-        {r.prompt}
+      <div ref={rememberMessage(r.prompt)} className="cx-user" lang={contentLanguage(r.prompt)} data-quote-role="user" data-quote-id={r.id}>
+        <ChatText text={r.prompt} />
       </div>
       <SentFiles message={{...r, files:undefined}} base={"/api/v1/" + url + "/turns/" + r.id} />
       {r.operation === "compact" && r.status === "succeeded" && (
@@ -507,8 +517,9 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
         const body = !m && replyText(entry.live ? answer : entry.text, question);
         if (!m && !body) return null;
         if (!m) return (
-          <div key={"reply-" + position} data-quote-role="assistant" data-quote-id={r.id}>
+          <div ref={rememberMessage(body)} key={"reply-" + position} data-quote-role="assistant" data-quote-id={r.id}>
             <Answer
+              streaming={running && (entry.live || position === timeline.length - 1)}
               run={body === r.answer ? r : { ...r, answer: body }}
               open={open}
               chatFileUrl={"/api/v1/" + url + "/turns/" + encodeURIComponent(r.id) + "/file"}
@@ -517,8 +528,8 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
         );
         return <div className="cx-steer" key={m.id}>
           <ChatQuotes quotes={m.message_quotes} />
-          <div className="cx-user" lang={contentLanguage(m.prompt)} data-quote-role="user" data-quote-id={m.id}>
-            {m.prompt}
+          <div ref={rememberMessage(m.prompt)} className="cx-user" lang={contentLanguage(m.prompt)} data-quote-role="user" data-quote-id={m.id}>
+            <ChatText text={m.prompt} />
           </div>
           <small>
             {t(
@@ -530,6 +541,7 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
                 unconfirmed: "未确认送达",
               }[m.state],
             )}
+            {m.deferred_approval && " · " + t("已搁置待授权操作")}
           </small>
           <SentFiles message={m} steer={m.id} base={"/api/v1/" + url + "/turns/" + r.id} />
           {m.reason && (
@@ -571,28 +583,19 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
       ) : (
         requests
       )}
-      {activity
-        .filter((e) => e.kind === "approval" && !e.decision && busy(r.status))
-        .map((e) => (
+      {pendingApprovals.map((e) => (
           <LocationRequest key={e.id} {...e} request={e.request || {}}
             method={e.method || "item/commandExecution/requestApproval"} done={refresh} fail={fail} />
         ))}
+      {!!pendingApprovals.length && (
+        <small className="cx-muted">{t("直接发消息可先搁置这项请求，不会自动授权。")}</small>
+      )}
       {r.error && <ErrorLine text={r.error} />}
-      {r.can_continue && (
+      {latest && r.can_continue && (
         <button
           className="cx-continue"
-          disabled={continuing}
-          onClick={async () => {
-            Continuing(true);
-            try {
-              await api(url + "/turns/" + r.id + "/continue", "POST", {screen: getScreen(), screen_client: screenClient});
-              refresh();
-            } catch (e) {
-              fail(e.message);
-            } finally {
-              Continuing(false);
-            }
-          }}
+          disabled={!onContinue}
+          onClick={onContinue}
         >
           {t("从已保存的进度继续")}
         </button>
@@ -612,6 +615,13 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
       {r.status === "cancelled" && (
         <small className="cx-muted">{t("已停止")}</small>
       )}
+      {Array.from(destinations.values(), item => (
+        <button key={item.id} type="button" className="cx-access-source cx-open-result"
+          title={item.title} onClick={() => open(item, item.location)}>
+          <FolderOpen size={14} aria-hidden="true" />
+          <span>{t("打开资料")} · {item.title}</span>
+        </button>
+      ))}
       <TurnDetails
         run={r}
         url={url}
@@ -630,7 +640,9 @@ function Turn({ r, url, open, refresh, fail, attach, restore, getScreen, questio
                 const { project, note } = getScreen().exploration;
                 const selection=window.getSelection();
                 const node=selection?.anchorNode?.parentElement?.closest('[data-quote-role="assistant"]');
-                const answer=node?.getAttribute("data-quote-id")===r.id && node.contains(selection?.focusNode) && selection.toString().trim() || r.answer;
+                const answer = selection?.rangeCount && !selection.isCollapsed &&
+                  node?.getAttribute("data-quote-id") === r.id && node.contains(selection.focusNode) &&
+                  (selectedMathText(selection.getRangeAt(0)) ?? selection.toString()).trim() || r.answer;
                 const event = new CustomEvent("atlas-exploration-insert", {
                   cancelable: true, detail: { project, note, answer, id: r.id }
                 });
@@ -727,23 +739,20 @@ export function Assistant(props: any) {
     };
   }, [url, libraryId]);
   useEffect(() => {
-    let alive = true,
-      cursor: number | null = null,
-      timer: any;
+    const controller = new AbortController();
+    let cursor: number | null = null;
     async function watch() {
       try {
-        const x = await api("chat/" + workspace + "/updates?" + (cursor === null ? "checkpoint=true" : "after=" + cursor));
-        if (alive && cursor !== null && (x.cursor > cursor || x.through < cursor)) props.refresh();
+        const query = cursor === null ? "checkpoint=true" : "after=" + cursor;
+        const x = await api("chat/" + workspace + "/updates?" + query, "GET", undefined, controller.signal);
+        if (!controller.signal.aborted && cursor !== null && (x.cursor > cursor || x.through < cursor)) props.refresh();
         cursor = x.through ?? x.cursor;
-      } catch {
-      } finally {
-        if (alive) timer = setTimeout(watch, 2400);
-      }
+      } catch {} // A failed read does not advance the cursor.
     }
-    watch();
+    const stop = visiblePoll(watch, 2400, { immediate: true });
     return () => {
-      alive = false;
-      clearTimeout(timer);
+      stop();
+      controller.abort();
     };
   }, [workspace, libraryId]);
   return (
@@ -1072,12 +1081,6 @@ function Session({
           activitySeen.current.add(finished);
           refresh();
         }
-        if (r.id === lastSent.current)
-          for (const e of r.activity)
-            if (e.open && !activitySeen.current.has("open:" + e.cursor)) {
-              activitySeen.current.add("open:" + e.cursor);
-              open(e.open);
-            }
       }
     }
     let feed: EventSource | undefined;
@@ -1115,12 +1118,21 @@ function Session({
       };
       stream.onerror = () => finish(false);
     }
+    // Pause only the idle history check. Never interrupt a running turn or its stream.
+    let stopIdle: (() => void) | undefined;
+    function waitForHistory() {
+      stopIdle = visiblePoll(() => {
+        stopIdle?.();
+        stopIdle = undefined;
+        return load();
+      }, 4500);
+    }
     async function load() {
       try {
         let rs = live ? await api(sessionUrl + "/turns?live=" + encodeURIComponent(live), "GET", undefined, controller.signal) : await history();
         if (!alive) return;
         if (rs.unchanged) {
-          timer = setTimeout(load, 4500);
+          waitForHistory();
           return;
         }
         if (live && !rs.length) {
@@ -1133,7 +1145,8 @@ function Session({
         const running = rs.filter((r) => busy(r.status));
         live = running.length === 1 ? running[0].id : "";
         if (live && typeof EventSource !== "undefined" && Date.now() >= retryAfter) follow(live);
-        else timer = setTimeout(load, running.length ? 300 : 4500);
+        else if (running.length) timer = setTimeout(load, 300);
+        else waitForHistory();
       } catch (e) {
         if (alive) {
           if (e.status === 404) {
@@ -1149,6 +1162,7 @@ function Session({
     return () => {
       alive = false;
       clearTimeout(timer);
+      stopIdle?.();
       feed?.close();
       controller.abort();
     };
@@ -1159,12 +1173,13 @@ function Session({
   const runtime = useScreenRuntime(workspace === "research" ? baseScreen.scope : undefined, baseScreen.file);
   const sharing = useSharing(workspace);
   const editor = useLiveEditor(workspace, baseScreen);
-  const screen = {...baseScreen, ...(runtime && {runtime}), ...editor};
+  const permissions = usePermissionScreen(workspace);
+  const screen = {...baseScreen, ...(runtime && {runtime}), ...editor, ai_permissions:permissions};
   // Drafts can contain an entire notebook. Serialize for a live turn only.
   const watching = active?.screen_client === screenClient && workspace !== "learning";
   const screenKey = React.useMemo(
     () => watching ? JSON.stringify(screen) : "",
-    [watching, baseScreen, runtime, editor],
+    [watching, baseScreen, runtime, editor, permissions],
   );
   const publishedScreen = useRef("");
   useEffect(() => {
@@ -1202,11 +1217,12 @@ function Session({
   const modelChoice = chosen?.id || "";
   const depth = sameGroup ? draft.effort || "" : "";
   const effortChoice = chosen?.efforts.includes(depth) ? depth : "";
+  const route = {connection: group, model: modelChoice, effort: effortChoice};
   useEffect(() => {
     if (connection && !apiBackend && !session.archived)
       api(sessionUrl + "/prepare", "POST", {}).catch(() => {});
   }, [sessionUrl, session.archived, group, !!connection]);
-  const apiBusy = !!active && active.backend === "cli";
+  const textOnlyCli = active?.backend === "cli";
   const redrawAdded = !!draft.themeRedraw;
   async function syncUsage(native: boolean) {
     if (syncing) return;
@@ -1238,20 +1254,15 @@ function Session({
   }, [draft.text]);
   useEffect(() => {
     if (!menu) return;
-    const outside = (e: MouseEvent) => {
-      if (!toolbar.current?.contains(e.target as Node)) M("");
+    const outside = (e: Event) => {
+      const target = e.target as HTMLElement;
+      if (!toolbar.current?.contains(target) || !target.closest(".cx-menu, .cx-tools button[aria-expanded], .cx-local")) M("");
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        M("");
-        textRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("keydown", esc);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
     return () => {
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("keydown", esc);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
     };
   }, [menu]);
   function chooseSetting(which: "model" | "effort") {
@@ -1326,24 +1337,16 @@ function Session({
   }
   function currentScreen(capture: boolean) {
     return {...baseScreen, ...(runtime && {runtime}), ...editorScreen(workspace,baseScreen),
+      ai_permissions:permissionScreen(workspace),
       ...(workspace==="learning" && {exploration:(window as any).__atlasExploration?.()||baseScreen.exploration}),
       desktop_png: sharing && capture ? sharedFrame(workspace) : undefined};
   }
-  async function reply(r: Row, answers: string[]) {
+  async function followUp(r: Row, action: "reply" | "continue", payload: Row) {
     if (sendLock.current) throw new Error(t("正在提交…"));
     sendLock.current = true;
     Sending(true);
     try {
-      const {obj, scope, context} = contextRef();
-      const sent = await api(sessionUrl + "/turns/" + r.id + "/reply", "POST", {
-        id: r.question.id, answers,
-        route: {connection: group, model: modelChoice, effort: effortChoice},
-        ...(!busy(r.status) && {context: {
-          scope_id: scope, current_object_id: obj?.id, reader: context?.reader,
-          selected_ids: context?.selected_ids, screen: currentScreen(true),
-          screen_client: screenClient, screen_seq: nextScreenSequence(),
-        }}),
-      });
+      const sent = await api(sessionUrl + "/turns/" + r.id + "/" + action, "POST", {...payload, route});
       lastSent.current = sent.id;
       if (mounted.current) Stick(true);
     } finally {
@@ -1353,6 +1356,17 @@ function Session({
         Tick((x) => x + 1);
       }
     }
+  }
+  async function reply(r: Row, answers: string[]) {
+    const {obj, scope, context} = contextRef();
+    await followUp(r, "reply", {
+      id: r.question.id, answers,
+      ...(!busy(r.status) && {context: {
+        scope_id: scope, current_object_id: obj?.id, reader: context?.reader,
+        selected_ids: context?.selected_ids, screen: currentScreen(true),
+        screen_client: screenClient, screen_seq: nextScreenSequence(),
+      }}),
+    });
   }
   async function send() {
     const d = current.current,
@@ -1369,7 +1383,7 @@ function Session({
         (attached
           ? t(active ? "请在当前任务中使用这些附件。" : "请读取所附资料。")
           : "");
-    if (!prompt || (!active && (!connection || !chosen || switching)) || sendLock.current || uploading || apiBusy) return;
+    if (!prompt || (!active && (!connection || !chosen || switching)) || sendLock.current || uploading) return;
     sendLock.current = true;
     Sending(true);
     E("");
@@ -1425,7 +1439,7 @@ function Session({
         prompt,
         ...(d.quotes?.length && { message_quotes: d.quotes }),
         backend: group === "codex" ? "codex" : cloud ? "api" : group === "ollama" ? "ollama" : "cli",
-        connection: group, model: modelChoice, effort: effortChoice,
+        ...route,
         current_object_id: origin.obj?.id,
         selection: excerpts.join("\n\n"),
         selection_consent: !!clip,
@@ -1440,7 +1454,7 @@ function Session({
         }),
         library_attachments: d.originals || [],
         attach_current: !!d.full && d.full.obj?.id === origin.obj?.id,
-        external_sources: ["crossref", "arxiv", "inspire"],
+        external_sources: ["arxiv", "inspire", "crossref"],
       };
       let run: Row | undefined;
       if (active) {
@@ -1557,6 +1571,7 @@ function Session({
     <>
       <div
         className="cx-body"
+        onCopy={copyChatMath}
         aria-busy={history === null}
         ref={bodyRef}
         onScroll={(e) => {
@@ -1578,6 +1593,9 @@ function Session({
                 question={!session.archived && r === turns.at(-1) ? r.question : null}
                 onReply={(answers: string[]) => reply(r, answers)}
                 replyDisabled={sending || (!active && (!chosen || switching))}
+                onContinue={r.can_continue && !sending && !active && !switching && connection && chosen
+                  ? () => followUp(r, "continue", {screen, screen_client: screenClient}).catch(e => report(e.message))
+                  : undefined}
                 getScreen={() => screen}
                 url={sessionUrl}
                 open={open}
@@ -1633,7 +1651,18 @@ function Session({
           <ArrowDown size={14} />
         </button>
       )}
-      <div className="cx-composer-area" ref={toolbar}>
+      <div className="cx-composer-area" ref={toolbar} onKeyDown={e => {
+        if (!menu || e.defaultPrevented || e.nativeEvent.isComposing) return;
+        const panel = e.currentTarget.querySelector<HTMLElement>(".cx-menu");
+        const trigger = e.currentTarget.querySelector<HTMLButtonElement>('.cx-tools [aria-expanded=true], .cx-local[aria-expanded=true]');
+        if (!panel || !(panel.contains(e.target as Node) || trigger?.contains(e.target as Node))) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          M("");
+          (trigger || textRef.current)?.focus({ preventScroll: true });
+        } else moveInMenu(panel, e.nativeEvent);
+      }}>
         {workspace==="learning" && baseScreen.exploration?.label && <div className="ex-context" title={baseScreen.exploration.label}>
           {baseScreen.exploration.label}
         </div>}
@@ -1800,9 +1829,7 @@ function Session({
             }}
             aria-label={t("向助手提问")}
             placeholder={
-              apiBusy
-                ? t("可先写下一条消息…")
-                : active
+              active
                   ? t("补充指令，调整当前任务…")
                   : t("给 {name} 发送消息…", { name: connection?.label || "AI" })
             }
@@ -1832,7 +1859,7 @@ function Session({
           <div className="cx-tools">
             <IconButton
               label={t("添加上下文")}
-              aria-expanded={menu === "attach"}
+              aria-expanded={["attach", "files", "library", "variants"].includes(menu)}
               onClick={() => M(menu === "attach" ? "" : "attach")}
             >
               <Plus size={18} />
@@ -1885,7 +1912,7 @@ function Session({
               className="cx-send"
               title={t(active ? "发送补充指令" : "发送")}
               aria-label={t(active ? "发送补充指令" : "发送")}
-              disabled={(!active && (!connection || !chosen || switching)) || sending || uploading || !canSend || apiBusy}
+              disabled={(!active && (!connection || !chosen || switching)) || sending || uploading || !canSend}
               onClick={send}
             >
               <ArrowUp size={17} />
@@ -1934,7 +1961,7 @@ function Session({
               <Paperclip size={14} />
               {t("附加文件…")}
             </button>
-            {workspace === "learning" && !apiBusy && <button onClick={() => {
+            {workspace === "learning" && !textOnlyCli && <button onClick={() => {
               M("");
               themePicker.current?.click();
             }}>
@@ -2123,7 +2150,6 @@ function Session({
             {models.map((m) => (
               <button
                 key={m.id}
-                disabled={apiBusy}
                 aria-pressed={modelChoice === m.id}
                 title={m.id}
                 onClick={() => pickModel(m.id)}

@@ -109,6 +109,8 @@ export function PermissionWindow({
           {...floating.frame}
           open={visible}
           id="ai-permissions"
+          data-workspace={workspace}
+          data-permission-tab={tab || undefined}
           className="ai-permissions"
           aria-labelledby="permission-title"
           style={{ "--ui-scale": scale } as React.CSSProperties}

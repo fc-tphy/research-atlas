@@ -59,7 +59,7 @@ export function FileImage({ url, name, bar, host, embedded, singleClick, onError
   return (
     <div ref={viewer} className="rs-image-viewer atlas-file-preview">
       {target ? createPortal(tools, target) : !embedded && host === undefined && (
-        <div className="afp-bar">
+        <div className="afp-bar" data-pane-drag>
           <FileTitle title={bar?.title} />
           <div className="afp-grow" />
           {tools}

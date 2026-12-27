@@ -6,6 +6,11 @@
   touch-action: pan-x pinch-zoom;
   transition: opacity 100ms;
 }
+:is(.rs-panes, .reading-area)[data-multiple=true] > .split-track [data-pane-drag] {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
 .atlas-moving-tab,
 .atlas-moving-tab * {
   cursor: grabbing !important;
@@ -102,9 +107,77 @@
     height 115ms ease-out;
 }
 .atlas-dock-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   border-color: var(--green);
   color: var(--on-accent);
   background: var(--green);
+}
+.atlas-dock-map {
+  position: relative;
+  width: 28px;
+  height: 20px;
+}
+.atlas-dock-map > span {
+  position: absolute;
+  box-sizing: border-box;
+  background: currentColor;
+  border: 1px solid var(--green);
+  border-radius: 2px;
+  opacity: 0.4;
+}
+.atlas-dock-map > .active { opacity: 1; }
+.atlas-dock-guides {
+  position: fixed;
+  pointer-events: none;
+  z-index: 12011;
+  container-type: size;
+}
+.atlas-dock-guide {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--green) 45%, var(--surface));
+  border-radius: 7px;
+  box-shadow: 0 2px 6px #0002;
+  color: var(--green);
+  background: var(--surface);
+}
+.atlas-dock-guide::before {
+  content: "";
+  box-sizing: border-box;
+  width: 18px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  background: linear-gradient(var(--direction), currentColor 43%, transparent 43%);
+}
+.atlas-dock-guide.top, .atlas-dock-guide.bottom { left: calc(50% - 16px); }
+.atlas-dock-guide.left, .atlas-dock-guide.right { top: calc(50% - 14px); }
+.atlas-dock-guide.top { top: 5px; --direction: to bottom; }
+.atlas-dock-guide.bottom { bottom: 5px; --direction: to top; }
+.atlas-dock-guide.left { left: 4px; --direction: to right; }
+.atlas-dock-guide.right { right: 4px; --direction: to left; }
+.atlas-dock-guides[data-side="top"] .top,
+.atlas-dock-guides[data-side="bottom"] .bottom,
+.atlas-dock-guides[data-side="left"] .left,
+.atlas-dock-guides[data-side="right"] .right {
+  color: var(--on-accent);
+  background: var(--green);
+}
+/* Enlarge only the editor seams while carrying a tab. Resize targets and
+   neighbouring buttons keep their normal hit areas the rest of the time. */
+.atlas-moving-tab :is(.rs-panes, .reading-area) > .split-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 -8px;
+}
+.atlas-moving-tab :is(.rs-panes, .reading-area) > .split-handle[aria-orientation="horizontal"]::after {
+  inset: -8px 0;
 }
 @keyframes atlas-insert-tab {
   from {

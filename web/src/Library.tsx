@@ -1,3 +1,4 @@
+import { WorkTitle } from "./ChatText";
 import { ResourceCollection, useResourceList } from "./workspaceUI";
 import { t, workCount } from "./locale";
 import { useEffect, useState } from "react";
@@ -126,7 +127,7 @@ export function Discover({ scope, act, refresh, open }: any) {
         open={open}
         render={(x) => (
           <div className="hit">
-            <strong>{x.title}</strong>
+            <strong><WorkTitle text={x.title} /></strong>
             <small>
               {t("已入库 ·")} {x.data.authors?.join(", ")}
             </small>
@@ -153,7 +154,7 @@ export function Discover({ scope, act, refresh, open }: any) {
                 {x.hit_sources.join(" / ")} · {x.fulltext}
               </small>
             </div>
-            <h3>{x.record.title}</h3>
+            <h3><WorkTitle text={x.record.title} /></h3>
             <p>
               {x.record.authors?.slice(0, 5).join(", ")} · {x.record.year}
             </p>
@@ -386,7 +387,7 @@ export function Library({
                 >
                   <FileText size={15} />
                   <span className="grow">
-                    {w.title}
+                    <WorkTitle text={w.title} />
                     <small>{w.data.authors?.join(" · ")}</small>
                   </span>
                   <small>{w.data.year || "—"}</small>
