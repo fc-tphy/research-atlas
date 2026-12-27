@@ -143,7 +143,7 @@ def configure(c, mid, s, p):
         name, engine = p["root"], p["engine"]
         require(
             name in s["files"]
-            and name.lower().endswith((".md", ".markdown", ".tex", ".ltx", ".rnw")),
+            and name.lower().endswith((".md", ".markdown", ".tex", ".ltx", ".latex", ".rnw")),
             "Choose a root document",
         )
         require(engine in writing.ENGINES, "Invalid engine")
@@ -179,11 +179,14 @@ def configure(c, mid, s, p):
             "writing.device." + mid + "." + t["id"],
             {"bin": directory, "trusted": trusted if p.get("trust") else {}},
         )
+    # An explicit choice in Build settings takes precedence over editor focus.
+    # Automatically discovered targets keep following the editor until then.
+    s["pinned_target"] = "" if p.get("follow_editor") else s["active"]
     writing.snapshot(c, mid, s, "user", "Build target")
 
 
-def request(c, mid, run=None, clean=False, entry=None):
-    s = writing.refresh(c, mid)
+def request(c, mid, run=None, clean=False, entry=None, *, state=None):
+    s = state if state is not None else writing.refresh(c, mid)
     t = target(s)
     if entry:
         ref = s["files"].get(entry)
@@ -194,9 +197,13 @@ def request(c, mid, run=None, clean=False, entry=None):
                 t = writing.target_for(entry, ref, writing.text(c, mid, entry, ref))
                 if "/" in entry:
                     t["cwd"] = str(Path(entry).parent)
-                s["targets"].append(t)
-            s["active"] = t["id"]
-            writing.snapshot(c, mid, s, "cli" if run else "user", "Select compile target")
+                if not s.get("pinned_target"):
+                    s["targets"].append(t)
+            # A named one-off build (e.g. a command from chat) must not
+            # replace the user's pinned target or its per-target settings.
+            if not s.get("pinned_target"):
+                s["active"] = t["id"]
+                writing.snapshot(c, mid, s, "cli" if run else "user", "Select compile target")
     require(t, "Choose a root document")
     root = writing.name_for(s, t["resource"])
     require(root, "The root document is missing", 409)

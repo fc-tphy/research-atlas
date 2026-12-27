@@ -51,7 +51,7 @@ async def run(conn, prompt, model, effort, display):
     folder = data_path("runtime/provider-cli/" + conn["id"])
     folder.mkdir(parents=True, exist_ok=True)
     args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
-            *assistant.CODEX_FLAGS, "--model", model]
+            *assistant.CODEX_FLAGS, *assistant.codex_proxy_flags(), "--model", model]
     if effort:
         args.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
     with (root / "atlas-process.lock").open("a") as lease, assistant.cli_login(root):

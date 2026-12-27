@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from .network_routes import cli_proxy_env
+from .network_routes import cli_proxy_env, model_policy
 from .store import AtlasError, db, dump, set_setting, setting, sha
 
 
@@ -42,15 +42,19 @@ def context_policy(config):
     return policy
 
 
-def route_key(config):
+def route_key(config, network=None):
     if (config.get("model_provider") or "openai") != "openai":
         return None
     # These are the proxy variables forwarded by cli_environment. Store only a digest.
-    env = cli_proxy_env()
+    network = network or model_policy()
+    env = cli_proxy_env(network)
     route = [
         config.get("openai_base_url"), config.get("chatgpt_base_url"),
         *(env.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")),
     ]
+    mode = network["mode"]
+    if mode != "system":
+        route.append(mode)
     return "chat.cli_http:" + sha(dump(route).encode())
 
 
@@ -81,12 +85,13 @@ def transport_options(config):
         return None, {}
     policy = context_policy(config)
     overrides = {"config": policy} if policy else {}
-    key = route_key(config)
+    network = model_policy()
+    key = route_key(config, network)
     if not key:
         return None, overrides
     with db() as c:
         use_http = setting(c, key, False)
-    if not use_http:
+    if not use_http and not network["https_only"]:
         # A resumed thread may have used the HTTPS alias on a different route.
         return key, {"modelProvider": "openai", **overrides}
     provider = {

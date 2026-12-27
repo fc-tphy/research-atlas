@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 from . import (
+    author_names,
     catalog,
     connectors,
     formats,
@@ -65,7 +66,7 @@ def book(c, wid, asset="", version="", ai=False):
         "kind": "work",
         "work": wid,
         "title": obj["title"],
-        "authors": data.get("authors", []),
+        "authors": [author_names.display(name) for name in data.get("authors", [])],
         "year": data.get("year"),
         "doi": ids.get("doi"),
         "isbn": ids.get("isbn") or data.get("isbn"),
@@ -98,9 +99,10 @@ def books(c, q="", ai=False, offset=0, *, node=""):
         fields = " ".join(
             [
                 row["title"],
+                author_names.search_text(map(author_names.display, d.get("authors", []))),
                 *map(
                     str,
-                    [d.get(k) for k in ("authors", "ids", "isbn", "year", "edition")],
+                    [d.get(k) for k in ("ids", "isbn", "year", "edition")],
                 ),
             ]
         ).lower()

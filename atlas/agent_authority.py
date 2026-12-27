@@ -4,6 +4,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import chat_approval, site_auth
 from . import approval_memory as memory, research_locations, site_accounts
 from .store import AtlasError, data_dir, db, dump, require, set_setting, setting, sha, uid
 
@@ -12,7 +13,8 @@ PREFIX = "chat.action-grant."
 FIELDS = {"action": "string", "reason": "string", "data": "object"}
 TOOLS = {
     "atlas_ui": (
-        "Operate the user's visible Atlas desktop workspace in this module/project. Always supply a reason. "
+        "Operate a private background view of this module/project. Navigation, scrolling and tabs do not move the user's screen. "
+        "Use get_reader_context or current-screen for what the user sees. Always supply a reason. "
         "Start with action=read data={} (optional filter, offset) for visible controls, labels and allowed actions. "
         "Use a returned data.control and exact data.label for click (left), double_click, right_click, hover, "
         "fill (+text), select (+option), scroll or drag (+deltaX and/or deltaY in CSS pixels, positive right/down). "
@@ -124,12 +126,12 @@ def _validate_token(token):
             and 0 < len(token.strip()) <= 8192, "请输入有效的访问令牌")
 
 
-def _remember(ident, token, *, once=False):
+def _remember(ident, token, *, once=False, options=None):
     with _lock:
-        for k, (_, until) in list(_vault.items()):
-            if until < time.monotonic():
+        for k, entry in list(_vault.items()):
+            if entry[1] < time.monotonic():
                 _vault.pop(k, None)
-        _vault[_secret_key(ident)] = (token.strip(), time.monotonic() + 300 if once else float("inf"))
+        _vault[_secret_key(ident)] = (token.strip(), time.monotonic() + 300 if once else float("inf"), options)
 
 
 def _subject(name, access, target, identity):
@@ -236,16 +238,18 @@ def save_rule(c, payload):
             "This rule already exists. Edit it instead.", 409)
     if auth != "none":
         token = payload.get("token", "")
+        fields = payload
         if (not token and old and old["auth"] == auth and old["subject"] == grant["subject"]
                 and old["scope"] == scope and (scope == "permanent" or old["binding"] == key)):
             with _lock:
-                token = _vault.get(_secret_key(ident), ("",))[0]
+                token, _, fields = _vault.get(_secret_key(ident), ("", 0, {}))
         _validate_token(token)
+        options = site_auth.options(auth, fields or {})
     if old:
         revoke(c, ident)
     set_setting(c, PREFIX + grant["id"], grant)
     if auth != "none":
-        _remember(grant["id"], token)
+        _remember(grant["id"], token, options=options)
     return {"id": grant["id"], "updated": True}
 
 
@@ -277,7 +281,7 @@ def _permitted(g, req):
 
 def respond(ident, payload):
     scope = payload.get("scope")
-    browser = ("browser_read", "browser_upload", "browser_download")
+    browser = ("browser_read", "browser_upload", "browser_download", "site_action")
     require(scope in ("decline", "once", "project", "permanent", *memory.SCOPES, *browser), "授权范围无效")
     destination = None
     if scope == "browser_download" or scope in memory.SCOPES:
@@ -307,6 +311,12 @@ def respond(ident, payload):
                 grant = memory.remember(c, memory.action(req), req.get("conversation"), scope,
                                         destination=destination)
                 decision = "account:grant:" + grant["id"]
+            elif scope == "site_action":
+                spec = memory.site_control(req)
+                require(spec and _rule(c, req).get("policy") != "ask", "Cannot remember this site action", 403)
+                memory.forget(c, account=account["id"], target=req["target"], kind="browser", access=req["access"])
+                grant = memory.remember(c, spec, None, "all_chats")
+                decision = "account:grant:" + grant["id"]
             elif scope == "browser_read":
                 site_accounts.remember_browser_read(c, req, account)
             elif scope in ("browser_upload", "browser_download"):
@@ -318,6 +328,7 @@ def respond(ident, payload):
             token = payload.get("token", "")
             if auth != "none":
                 _validate_token(token)
+                options = site_auth.options(auth, payload)
             grant = {k: req[k] for k in ("owner", "binding", "kind", "access", "target", "subject")}
             grant.update(id=uid("action"), scope=scope, auth=auth)
             if scope in memory.SCOPES:
@@ -333,7 +344,7 @@ def respond(ident, payload):
                 set_setting(c, PREFIX + grant["id"], grant)
                 decision = grant["id"]
             if auth != "none":
-                _remember(grant["id"], token, once=scope == "once")
+                _remember(grant["id"], token, once=scope == "once", options=options)
         c.execute("UPDATE approvals SET decision=? WHERE id=?", (decision, ident))
     return {"updated": True}
 
@@ -367,7 +378,7 @@ def credential(c, run, ident):
     """Private channel only. Check both the requesting turn and the authorized operation."""
     row = c.execute("SELECT request,decision FROM approvals WHERE run=? AND id=? AND method=?",
                     (run, ident, METHOD)).fetchone()
-    require(row and row[1] and row[1] != "decline", "此授权请求已结束", 403)
+    require(row and row[1] and row[1] not in ("decline", "superseded", "cancelled"), "此授权请求已结束", 403)
     decision = row[1]
     if decision.startswith("account:"):
         return site_accounts.credential(c, json.loads(row[0]), decision)
@@ -386,7 +397,7 @@ def credential(c, run, ident):
         key = _secret_key(ident if once else decision)
         entry = _vault.pop(key, None) if once else _vault.get(key)
         if entry and entry[1] >= time.monotonic():
-            return {"auth": auth, "secret": entry[0]}
+            return {"auth": auth, "secret": entry[0], **({"options": entry[2]} if entry[2] else {})}
     return {"expired": True}
 
 
@@ -510,6 +521,8 @@ def call(snapshot, name, args, key, check):
             row = c.execute("SELECT decision FROM approvals WHERE id=?", (ident,)).fetchone()
             require(row, "此授权请求已结束", 409)
             decision = row[0]
+            if decision in ("superseded", "cancelled"):
+                return chat_approval.skipped()
             if decision == "decline":
                 return {"status": "declined", "service": req["kind"], "action": req["action"], "target": req["target"]}
             if decision:
@@ -523,6 +536,7 @@ def call(snapshot, name, args, key, check):
                 if c.execute("UPDATE approvals SET decision=NULL WHERE id=? AND decision=?", (ident, decision)).rowcount:
                     prompt(c)
         time.sleep(.25)
+        chat_approval.poll(check, ident)
 
     def guard(c):
         check(c)

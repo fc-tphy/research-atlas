@@ -9,7 +9,7 @@ import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import journal
+from . import author_names, journal
 from .documents import is_markdown
 from .store import (
     AtlasError,
@@ -384,6 +384,9 @@ def shelf(c):
 def view(c, pid):
     p = project(c, pid)
     sources = [s for s in rows(c, "source") if s["project"] == pid]
+    for source in sources:
+        if source.get("kind") == "work" and isinstance(source.get("authors"), list):
+            source["authors"] = [author_names.display(name) for name in source["authors"]]
     legacy = []
     obj = get(c, pid)
     if not obj["data"].get("exploration"):

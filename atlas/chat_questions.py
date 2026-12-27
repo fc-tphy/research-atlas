@@ -152,7 +152,7 @@ def history(c, row):
 
 
 def reply(c, workspace, cid, run, payload):
-    from . import assistant, chat_steering, module_chat
+    from . import assistant, chat_steering, model_connections, module_chat
 
     require(not module_chat.state(c, workspace, cid)["archived"], "请先恢复已归档的对话", 409)
     row = c.execute("""SELECT id,status,answer FROM runs WHERE conversation=?
@@ -175,15 +175,14 @@ def reply(c, workspace, cid, run, payload):
         return {"id": run}
     # The model finished while the user was choosing. Only an explicit send
     # starts the next turn, using the same conversation and current model.
-    route = payload.get("route")
-    require(isinstance(route, dict) and route.get("connection") and route.get("model"), "请选择模型连接")
+    route = model_connections.chat_route(payload.get("route"))
     context = payload.get("context") or {}
     require(isinstance(context, dict), "无效的对话上下文")
     turn = assistant.submit(c, {
         **{k: context[k] for k in ("screen", "screen_client", "screen_seq", "scope_id",
                                    "current_object_id", "reader", "selected_ids") if k in context},
         "workspace": workspace, "module_chat": True, "conversation_id": cid,
-        "prompt": prompt, **{k: route.get(k, "") for k in ("connection", "model", "effort")},
+        "prompt": prompt, **route,
     })
     return {"id": turn["id"]}
 

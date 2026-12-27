@@ -244,10 +244,14 @@ def search(p):
                     continue
                 seen.add(target)
                 items.append({**row,"url":target})
-                if len(items) == 10:
+                if len(items) == 40:
                     break
             if items:
-                return {"query": q, "items": items}
+                # Rank before truncating so a repository copy just below a journal
+                # result can still reach the model. Respect site-specific queries.
+                if "site:" not in q.lower():
+                    items.sort(key=lambda item: connectors.repository_rank(item["url"]))
+                return {"query": q, "items": items[:10]}
         except (
             AtlasError,
             connectors.Temporary,

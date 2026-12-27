@@ -82,8 +82,8 @@ def annotate(entry, result, failures):
             entry["outcome"] = "authentication"
             entry["auth_hint"] = result.get("authentication") or "login"
             return
-    if result.get("status") == "declined":
-        entry["outcome"] = "declined"
+    if result.get("status") in ("declined", "not_executed"):
+        entry["outcome"] = result["status"]
         return
     if result.get("status") in ("error", "failed", "started"):
         entry["error"] = str(result.get("message") or str(result.get("output", "")).strip().split("\n")[-1] or

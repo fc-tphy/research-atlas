@@ -6,6 +6,7 @@ from .store import dump, require, set_setting, setting, sha, uid
 
 PREFIX = "chat.consent."
 SCOPES = ("conversation", "all_chats")
+SITE_CONTROLS = ("click", "fill", "append", "select", "hover", "press", "scroll", "drag", "canvas")
 NATIVE = ("item/commandExecution/requestApproval", "item/fileChange/requestApproval")
 
 
@@ -64,6 +65,17 @@ def action(req):
     return spec
 
 
+def site_control(req):
+    """An explicit all-controls-of-this-type grant, scoped to one browser login."""
+    account = req.get("account") or {}
+    if (req["kind"] != "browser" or req["access"] not in SITE_CONTROLS
+            or req["action"] != req["access"] or req.get("source_key")
+            or account.get("method") != "browser" or account.get("origin") != req["target"]):
+        return None
+    spec = purpose("browser", req["access"], req["target"], "site", account["id"], account["revision"])
+    return dict(spec, operation=req["action"], account=account["id"], siteWide=True)
+
+
 def native(method, p, snapshot):
     require(method in NATIVE, "Unknown approval", 400)
     command = method == NATIVE[0]
@@ -104,6 +116,8 @@ def remember(c, spec, cid, scope, **options):
 
 def for_action(c, req, ident=None):
     g = lookup(c, action(req), req.get("conversation"))
+    if not g and (site := site_control(req)):
+        g = lookup(c, site, "")
     if ident is not None:
         require(ident and g.get("id") == ident, "Permission changed. Request approval again.", 403)
     return g
@@ -114,27 +128,43 @@ def entries(c):
         "SELECT key,value FROM settings WHERE key GLOB ?", (PREFIX + "*",))]
 
 
+def upgrade_saved_actions(c):
+    """Move saved actions to the shared key without expanding the action itself."""
+    marker = "permissions.shared_actions_v1"
+    if setting(c, marker):
+        return
+    # Only persistent actions live here. Keep one-shot decisions, secret tokens,
+    # download destinations and native CLI/file grants out of this migration.
+    for key, g in entries(c):
+        if (g.get("scope") != "conversation" or g.get("auth", "none") != "none"
+                or g.get("kind") not in ("browser", "interface", "github", "gitlab", "web", "git")
+                or g.get("destination") or g.get("access") == "connect_ssh"):
+            continue
+        global_key = _key(g, "")
+        if not setting(c, global_key):
+            set_setting(c, global_key, dict(g, scope="all_chats", conversation=""))
+        c.execute("DELETE FROM settings WHERE key=?", (key,))
+    set_setting(c, marker, True)
+
+
 def summaries(c):
     for _, g in entries(c):
-        info = {k: g[k] for k in ("id", "kind", "access", "target", "scope", "operation", "detail") if k in g}
+        info = {k: g[k] for k in ("id", "kind", "access", "target", "scope", "operation", "detail",
+                                  "account", "siteWide") if k in g}
         if g["kind"] == "cli":
             info["detail"] = "#" + g["fingerprint"][:8]
         if g["kind"] == "download":
             info["detail"] = g.get("path")
         if g.get("destination"):
             info["detail"] = g["destination"].get("path")
-        if g.get("conversation"):
-            row = c.execute("SELECT title FROM conversations WHERE id=?", (g["conversation"],)).fetchone()
-            if row:
-                info["title"] = row[0]
         yield info
 
 
-def forget(c, **match):
+def forget(c, *, ids=None, **match):
     from .agent_authority import _forget
     deleted = False
     for key, grant in entries(c):
-        if match and all(grant.get(k) == v for k, v in match.items()):
+        if (ids or match) and (ids is None or grant["id"] in ids) and all(grant.get(k) == v for k, v in match.items()):
             c.execute("DELETE FROM settings WHERE key=?", (key,))
             _forget(grant["id"])
             deleted = True

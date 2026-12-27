@@ -39,7 +39,7 @@ def rebuild(check=lambda *a: None):
         try:
             # Extraction can take minutes on a large PDF. Chat needs the writer
             # only for short commits while the immutable original is being read.
-            parts = formats.sections(original, library.asset_bytes(original))
+            parts = formats.asset_sections(original)
             with db(True) as c:
                 check(c)
                 current = library.asset(c, aid)

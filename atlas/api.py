@@ -22,6 +22,7 @@ from . import (
     analysis_queue,
     archives,
     assistant,
+    author_names,
     budget,
     connectors,
     documents,
@@ -76,7 +77,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Research Atlas",
-    version="1.6.124",
+    version="1.6.156",
     docs_url=None,
     redoc_url=None,
     lifespan=lifespan,
@@ -166,7 +167,7 @@ async def conflict(req, exc):
 def health():
     return {
         "status": "ok",
-        "version": "1.6.124",
+        "version": "1.6.156",
         "data": str(data_dir().relative_to(ROOT)),
     }
 
@@ -283,7 +284,7 @@ def bootstrap():
             "templates": documents.TEMPLATES,
             "sample": data_dir().name == "demo",
             "data": str(data_dir().relative_to(ROOT)),
-            "version": "1.6.124",
+            "version": "1.6.156",
             "library_id": c.execute("SELECT id FROM catalog_info").fetchone()[0],
         }
 
@@ -291,13 +292,13 @@ def bootstrap():
 @api.get("/objects")
 def objects(kind: str | None = None, scope: str | None = None, limit: int = 300):
     with db() as c:
-        return list_objects(c, kind, min(max(1, limit), 1000), scope)
+        return [author_names.present(o) for o in list_objects(c, kind, min(max(1, limit), 1000), scope)]
 
 
 @api.get("/objects/{ident}")
 def object_detail(ident: str):
     with db() as c:
-        return {**get(c, ident), "edges": edges(c, ident)}
+        return {**author_names.present(get(c, ident)), "edges": edges(c, ident)}
 
 
 @api.patch("/objects/{ident}")
@@ -332,7 +333,7 @@ def works(queue_scope: str | None = None, choices: bool = False):
                 )
             ]
         return [
-            decoded(r, "data")
+            author_names.present(decoded(r, "data"))
             for r in c.execute(
                 """SELECT o.* FROM objects o, json_each(o.data,'$.organization') org
                WHERE o.kind='work' AND o.deleted=0 AND org.key=?
@@ -466,7 +467,7 @@ def download(p: dict):
     from . import fulltext
 
     with db(True) as c:
-        return fulltext.request(c, p["work_id"], p.get("version_id"), retry=True)
+        return fulltext.request(c, p["work_id"], p.get("version_id"), retry=True, url=p.get("url"))
 
 
 @api.post("/anchors")
@@ -753,7 +754,9 @@ def undo(ident: str):
 @api.get("/graph")
 def network(id: str, depth: int = 1):
     with db() as c:
-        return graph(c, id, depth)
+        result = graph(c, id, depth)
+        result["nodes"] = [author_names.present(n) for n in result["nodes"]]
+        return result
 
 
 @api.post("/relations")
@@ -786,7 +789,7 @@ def find(
 ):
     with db() as c:
         allowed = [n["id"] for n in graph(c, scope)["nodes"]] if scope else None
-        rows = search(c, q, allowed, [kind] if kind else None)
+        rows = [author_names.present(r) for r in search(c, q, allowed, [kind] if kind else None)]
         if not scope and not kind and q.strip():
             from .exploration import search_notes
             from itertools import islice
@@ -895,7 +898,7 @@ def workspace_target(workspace: str):
                 if exc.status == 404:
                     return None  # The saved document can have been deleted elsewhere.
                 raise
-            return {**obj, "edges": edges(c, ident)}
+            return {**author_names.present(obj), "edges": edges(c, ident)}
 
         root = state.get("root")
         current = state.get("object")
@@ -1213,7 +1216,7 @@ def bibliography(ids: str, format: str = "bib"):
                     "id": w["data"]["citekey"],
                     "type": "article-journal",
                     "title": w["title"],
-                    "author": [{"literal": a} for a in w["data"]["authors"]],
+                    "author": [{"literal": author_names.display(a)} for a in w["data"]["authors"]],
                     "DOI": w["data"]["ids"].get("doi"),
                     "issued": {"date-parts": [[w["data"]["year"]]]},
                 }

@@ -10,6 +10,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from . import chat_approval
 from . import approval_memory as memory, connectors, desktop, io_wait, research_access, research_locations
 from .store import AtlasError, db, dump, require, set_setting, setting, sha, uid
 
@@ -215,6 +216,9 @@ def execute(snapshot, arguments, call_id, check):
         if decision:
             break
         time.sleep(0.3)
+        chat_approval.poll(check, ident)
+    if decision in ("superseded", "cancelled"):
+        return chat_approval.skipped()
     if decision == "decline":
         return {"status": "declined"}
     require(decision.startswith("{"), "此授权请求已结束", 409)

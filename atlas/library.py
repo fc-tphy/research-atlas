@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import io
 import json
 import re
 import stat
@@ -16,7 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 import bibtexparser
 from pypdf import PdfReader
-from . import ai_permissions
+from . import ai_permissions, author_names, pdf_input
 from .store import (
     AtlasError,
     atomic,
@@ -30,6 +29,8 @@ from .store import (
     link,
     now,
     require,
+    remove_passage,
+    setting,
     set_setting,
     sha,
     soft_delete,
@@ -100,7 +101,7 @@ def identity(record):
 
 def authors_of(value):
     if isinstance(value, str):
-        return [x.strip() for x in re.split(r"\s+and\s+|\s*;\s*", value) if x.strip()]
+        return author_names.split(value)
     return [
         x
         if isinstance(x, str)
@@ -339,7 +340,7 @@ def import_record(
             fulltext.request(c, wid, vid)
         if schedule_analysis:
             appraisal.schedule(c, wid, vid)
-    return {"work": get(c, wid), "version_id": vid}
+    return {"work": author_names.present(get(c, wid)), "version_id": vid}
 
 
 def records_from(fmt, text):
@@ -453,16 +454,31 @@ def records_from(fmt, text):
     raise AtlasError("不支持的书目格式")
 
 
-def attach(c, vid, filename, data, origin="upload", *, published=None):
+def _attachment_name(value):
+    name = value.strip() if isinstance(value, str) else ""
+    require(name not in ("", ".", "..") and len(name) <= 255
+            and not re.search(r"[\\/\x00-\x1f]", name), "附件名称无效")
+    return name
+
+
+def _attachment_names(c, vid, exclude=""):
+    # Finder may send decomposed accents. Compare display names across all
+    # versions of this work without changing stored names or content paths.
+    return {unicodedata.normalize("NFC", row[0]).casefold() for row in c.execute(
+        "SELECT a.filename FROM assets a JOIN versions v ON a.version=v.id "
+        "WHERE v.work=(SELECT work FROM versions WHERE id=?) AND a.id<>?", (vid, exclude))}
+
+
+def attach(c, vid, filename, data, origin="upload", *, published=None, unique_name=False):
     require(
         c.execute("SELECT 1 FROM versions WHERE id=?", (vid,)).fetchone(),
         "版本不存在",
         404,
     )
-    filename = Path(filename).name
-    require(filename and len(data) <= 64 * 1024**2, "文件过大或文件名为空")
+    filename = _attachment_name(filename) if unique_name else Path(filename).name
+    require(filename and (filename.lower().endswith(".pdf") or len(data) <= 64 * 1024**2), "文件过大或文件名为空")
     if filename.lower().endswith(".pdf"):
-        require(data.startswith(b"%PDF-"), "文件签名不是 PDF")
+        require(data[:5] == b"%PDF-", "文件签名不是 PDF")
     digest = sha(data)
     rel = f"assets/{digest[:2]}/{digest}"
     old = c.execute(
@@ -490,14 +506,30 @@ def attach(c, vid, filename, data, origin="upload", *, published=None):
                 (old["id"], origin, filename),
             )
         return dict(old)
-    aid = uid("asset")
+    if unique_name:
+        # Resolve display-name collisions only after matching by content.
+        names = _attachment_names(c, vid)
+        original = Path(filename)
+        index = 2
+        while unicodedata.normalize("NFC", filename).casefold() in names:
+            suffix = f"_{index}{original.suffix}"
+            require(len(suffix) < 255, "附件名称无效")
+            filename = original.stem[:255 - len(suffix)] + suffix
+            index += 1
+    # Reattaching the same bytes to the same version reconnects existing note
+    # anchors. Never reuse an ID for a replacement document.
+    detached = f"detached_asset:{vid}:{digest}"
+    previous = setting(c, detached)
+    aid = previous or uid("asset")
+    if previous:
+        c.execute("DELETE FROM settings WHERE key=?", (detached,))
     c.execute(
         "INSERT INTO assets VALUES(?,?,?,?,?,?,?, ?,NULL,NULL)",
         (aid, vid, filename, digest, len(data), rel, "verified", origin),
     )
     from .jobs import enqueue
 
-    enqueue(c, "parse", {"asset": aid}, "parse:" + aid)
+    enqueue(c, "parse", {"asset": aid}, "parse:" + aid if not previous else None)
     if catalog.has_schema(c):
         c.execute(
             "INSERT OR IGNORE INTO asset_origins VALUES(?,?,?)", (aid, origin, filename)
@@ -513,6 +545,48 @@ def asset(c, aid):
     ).fetchone()
     require(row, "附件不存在", 404)
     return dict(row)
+
+
+def change_attachment(c, work, aid, action, filename="", *, actor="user"):
+    """Manage a single version's reference without touching shared or project files."""
+    from . import jobs, reading
+
+    obj = get(c, work, "work")
+    a = asset(c, aid)
+    require(a["work"] == work, "指定附件不属于此文献", 409)
+    if action == "rename":
+        name = _attachment_name(filename)
+        require(Path(name).suffix.lower() == Path(a["filename"]).suffix.lower(),
+                "请保留原文件扩展名")
+        require(unicodedata.normalize("NFC", name).casefold() not in _attachment_names(c, a["version"], aid),
+                "此条目已有同名附件，请更换名称", 409)
+        c.execute("UPDATE assets SET filename=? WHERE id=?", (name, aid))
+        after = asset(c, aid)
+    else:
+        require(action == "remove", "无效操作")
+        pending = c.execute(
+            "SELECT id FROM jobs WHERE kind IN ('parse','ocr') AND status IN ('queued','running') "
+            "AND json_extract(payload,'$.asset')=?", (aid,)
+        ).fetchall()
+        for job in pending:
+            jobs.cancel(c, job["id"])
+        for row in c.execute("SELECT id FROM passages WHERE asset=?", (aid,)).fetchall():
+            remove_passage(c, row["id"])
+        c.execute("DELETE FROM extraction_sections WHERE asset=?", (aid,))
+        c.execute("DELETE FROM asset_origins WHERE asset=?", (aid,))
+        c.execute("DELETE FROM reader_tabs WHERE asset=?", (aid,))
+        c.execute("UPDATE library_members SET data=json_remove(data,'$.default_asset','$.default_version') "
+                  "WHERE work=? AND json_extract(data,'$.default_asset')=?", (work, aid))
+        if obj["data"].get("preferred_asset") == aid:
+            obj["data"].pop("preferred_asset")
+            update(c, work, obj["rev"], data=obj["data"])
+        set_setting(c, f"detached_asset:{a['version']}:{a['sha']}", aid)
+        c.execute("DELETE FROM assets WHERE id=?", (aid,))
+        c.execute("UPDATE catalog_info SET revision=revision+1")
+        set_setting(c, "reader_layout", reading.state(c)["layout"])
+        after = None
+    audit(c, "attachment", work, a, after, actor=actor)
+    return {"action": action, "work": work, "asset": aid, "filename": after and after["filename"]}
 
 
 @lru_cache(maxsize=128)
@@ -546,7 +620,7 @@ def parse_asset(c, aid):
     from . import formats
 
     a = asset(c, aid)
-    return formats.index(c, a, formats.sections(a, asset_bytes(a)))
+    return formats.index(c, a, formats.asset_sections(a))
 
 
 def import_file(
@@ -588,15 +662,16 @@ def import_file(
             row = known[0]
             return [
                 {
-                    "work": get(c, row["work"]),
+                    "work": author_names.present(get(c, row["work"])),
                     "version_id": row["version"],
                     "asset": attach(c, row["version"], original, content),
                 }
             ]
     if suffix == ".pdf":
-        require(content.startswith(b"%PDF-"), "无效 PDF 文件签名")
+        require(content[:5] == b"%PDF-", "无效 PDF 文件签名")
         try:
-            info = PdfReader(io.BytesIO(content)).metadata or {}
+            with PdfReader(pdf_input.reader_input(content)) as reader:
+                info = dict(reader.metadata or {})
             if (
                 meta.get("title_origin") == "filename"
                 and str(info.get("/Title") or "").strip()
@@ -626,7 +701,7 @@ def import_file(
 
 
 def work_detail(c, ident):
-    w = get(c, ident, "work")
+    w = author_names.present(get(c, ident, "work"))
     return {
         **w,
         "versions": [

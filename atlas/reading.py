@@ -1,9 +1,63 @@
 """Reading state belongs to immutable attachments and a purpose, separate from directories."""
 
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+
 from . import catalog
 from .store import decoded, dump, now, require, setting, set_setting, uid
 
 COLORS = ("sage", "blue", "amber", "rose", "violet", "cyan", "coral", "orange", "grey")
+
+
+# A tool can inspect, split and scroll originals without changing the reader the
+# user will return to. Only view state is private. Resolve assets and records
+# against the caller's transaction, including any files just imported in it.
+_task_views = OrderedDict()
+_view_lock = Lock()
+_view_tables = {
+    "reader_groups": ("id TEXT PRIMARY KEY,title TEXT,color TEXT,collapsed INTEGER DEFAULT 0,saved TEXT", ""),
+    "reader_tabs": (
+        "id TEXT PRIMARY KEY,work TEXT,version TEXT,asset TEXT,intent TEXT DEFAULT '',group_id TEXT,"
+        "position TEXT DEFAULT '{}',ordinal INTEGER,pinned INTEGER DEFAULT 0,closed REAL",
+        "WHERE closed IS NULL OR id IN (SELECT id FROM main.reader_tabs WHERE closed IS NOT NULL ORDER BY closed DESC LIMIT 20)",
+    ),
+    "settings": ("key TEXT PRIMARY KEY,value TEXT", "WHERE key='reader_layout' OR key GLOB 'reader.group.view.*'"),
+}
+
+
+def task_reader(c, run, request=None):
+    """One bounded, ephemeral snapshot per library/run, shared by UI and record tools."""
+    require(isinstance(run, str) and 0 < len(run) <= 128, "Missing reader task")
+    key = (c.execute("PRAGMA database_list").fetchone()[2], run)
+    with _view_lock:
+        stamp = monotonic()
+        while _task_views and next(iter(_task_views.values()))[0] < stamp - 900:
+            _task_views.popitem(last=False)
+        cached = _task_views.get(key)
+        # SQLite resolves unqualified names to TEMP first. Roll back even on
+        # success so no view writes or temporary tables escape to the caller.
+        c.execute("SAVEPOINT task_reader")
+        try:
+            for name, (schema, where) in _view_tables.items():
+                c.execute(f"CREATE TEMP TABLE {name} ({schema})")
+                if not cached:
+                    c.execute(f"INSERT INTO temp.{name} SELECT * FROM main.{name} {where}")
+                elif rows := cached[1][name]:
+                    args = ",".join("?" * len(rows[0]))
+                    c.executemany(f"INSERT INTO temp.{name} VALUES ({args})", rows)
+            result = (state(c) if not request or request.get("op") in (None, "state", "context")
+                      else command(c, request))
+            snapshot = {name: [tuple(r) for r in c.execute(f"SELECT * FROM temp.{name}")]
+                        for name in _view_tables}
+        finally:
+            c.execute("ROLLBACK TO task_reader")
+            c.execute("RELEASE task_reader")
+        _task_views[key] = (stamp, snapshot)
+        _task_views.move_to_end(key)
+        while len(_task_views) > 12:
+            _task_views.popitem(last=False)
+        return result
 
 
 _TABS = """SELECT t.*,w.title,a.filename,a.sha,a.size,a.state,v.label FROM reader_tabs t

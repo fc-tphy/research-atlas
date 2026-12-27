@@ -11,6 +11,7 @@ from . import (
     fulltext,
     jobs,
     library,
+    pdf_input,
     reading,
 )
 from .module_chat import active_folder, file_path, folder, project_path
@@ -126,17 +127,17 @@ WRITE_TOOLS = {
         {"command": "string"},
     ),
     "open_workspace_item": (
-        "Open a record in the workbench for the user. In literature this also opens an available original.",
+        "Offer a clickable record in chat without switching the user's view. Open an available original in your task's private reader.",
         {"id": "string"},
     ),
 }
 LIBRARY_TOOLS = {
     "literature_workflow": (
-        "Use action download with data.work and optional version to find a public PDF, attach it and index it. Check the returned job_id with workspace_job before claiming success. Action reader accepts open/focus/position/pin/split/new_group/group_save. Use analyze/retry/withdraw for research cards.",
+        "download: data.work and optional data.version. Supply data.url for any public PDF or article page you found, or omit it for built-in discovery. Check job_id via workspace_job. attach: data.work, optional data.version and data.path for an already downloaded PDF. Both add to the exact record. attachments: list IDs for data.work. Only at the user's request, rename_attachment (data.filename) or remove_attachment (detach, preserve original) with data.work and data.asset. reader: inspect originals privately with open/focus/position/pin/split/new_group/group_save. To offer a link in chat use op=open with work and optional position.page. analyze/retry/withdraw: research cards.",
         {"action": "string", "data": "object"},
     ),
     "import_workspace_file": (
-        "Import a file from the shared working directory into the real literature library. title can be empty to use the filename. Bibliography files can produce many entries.",
+        "Import a workspace file into the literature library. For a downloaded PDF supply work and optional version to attach to an existing record. Without work this is a new import. Bibliographies may create multiple records.",
         {"path": "string", "title": "string"},
     ),
     "workspace_directory": (
@@ -247,13 +248,71 @@ def local_read_path(c, s, name):
     return file_path(s["workspace_type"], name, c=c, snapshot=s)
 
 
+def pdf_target(c, s, params):
+    work = params.get("work") or params.get("work_id")
+    require(work and isinstance(work, str), "请指定原文要附加的条目")
+    require(not params.get("url"), "一次请选择一个原文链接或文件")
+    require(isinstance(params.get("path"), str) and params["path"].strip(), "请提供 PDF 文件路径")
+    record(c, s, work, True)
+    return work, fulltext.resolve_version(c, work, params.get("version") or params.get("version_id"))
+
+
+def attach_workspace_pdf(c, s, params):
+    work, version = pdf_target(c, s, params)
+    if isinstance(version, dict):
+        return version
+    path = local_read_path(c, s, params["path"])
+    require(path.is_file(), "找不到下载的 PDF 文件")
+    with path.open("rb") as stream, pdf_input.snapshot(stream) as content:
+        return fulltext.attach_pdf(c, work, version, path.name, content)
+
+
+def attach_authorized_pdf(s, params, key, check):
+    """Reuse project rules for an absolute workspace path, or request a scoped file grant."""
+    from pathlib import Path
+    from . import research_access, research_locations
+    from .store import db
+
+    path = research_locations.location(params["path"])
+    with db() as c:
+        check(c)
+        work, version = pdf_target(c, s, params)
+        if isinstance(version, dict):
+            return version
+        root = active_folder(c, s)
+        if s.get("research_folder"):
+            root = Path(research_access.snapshot_binding(c, s)["root"])
+        root = root or folder(s["workspace_type"])
+        original = fulltext.target(c, work, version)
+    if path.is_relative_to(root):
+        with db(True) as c:
+            check(c)
+            return attach_workspace_pdf(c, s, {**params, "path": path.relative_to(root).as_posix(),
+                                              "version": version})
+
+    def attach(source, recheck):
+        with pdf_input.snapshot(source) as content:
+            recheck()
+            with db(True) as c:
+                check(c)
+                record(c, s, work, True)
+                require(fulltext.same_target(original, fulltext.target(c, work, version)),
+                        "授权期间条目标识或版本已改变", 409)
+                return fulltext.attach_pdf(c, work, version, path.name, content)
+
+    return research_locations.use(s, {
+        "action": "read", "path": str(path), "work": work, "version": version,
+        "reason": "Attach this PDF to " + original["title"],
+    }, key, check, on_read=attach)
+
+
 def read_path(path, p):
     from pypdf import PdfReader
 
     from . import formats
 
     require(
-        path.is_file() and path.stat().st_size <= 100 * 1024 * 1024,
+        path.is_file() and (path.suffix.lower() == ".pdf" or path.stat().st_size <= 100 * 1024 * 1024),
         "文件不存在或过大",
     )
     section = max(0, int(p["section"]))
@@ -337,9 +396,22 @@ def execute(c, s, name, p):
             403,
         )
         j = jobs.job(c, p["id"])
-        return {
+        receipt = {
             k: j.get(k) for k in ("id", "kind", "status", "stage", "result", "error")
         }
+        if j["kind"] == "download":
+            result = j["result"] or {}
+            receipt.update(work_id=j["scope"], version_id=j["payload"]["version"])
+            if j["status"] in ("failed", "succeeded"):
+                receipt["original_available"] = bool(result.get("asset_id"))
+                if not receipt["original_available"]:
+                    receipt["next_action"] = (
+                        "This attempt did not attach a PDF. If asked to obtain the paper, continue with independent "
+                        "web searches by title, identifiers and authors, repositories or authorized browser downloads. "
+                        "Verify the match and use literature_workflow with the same work and version plus "
+                        "action download and data.url or action attach and data.path. Do not repeat a failed route."
+                    )
+        return receipt
     if name == "insert_manuscript_citation":
         require(module == "writing", "请在写作模块插入引用")
         o = record(c, s, p["manuscript"], True)
@@ -384,25 +456,44 @@ def execute(c, s, name, p):
                 if src in d and dst not in d
             },
         }
-        if action == "download":
+        if action in ("attachments", "remove_attachment", "rename_attachment"):
+            wid = d.get("work")
+            record(c, s, wid, action != "attachments")
+            if action == "attachments":
+                return {"attachments": [{k: a[k] for k in ("id", "filename", "version", "state", "readable")}
+                                        for a in catalog.resolver(c, wid)["choices"]]}
+            require(s.get("mode") == "agent" and not s.get("analysis_only"), "当前对话不能编辑附件", 403)
+            return library.change_attachment(c, wid, d.get("asset"), action.split("_")[0],
+                                             d.get("filename"), actor="ai")
+        if action in ("download", "attach"):
+            require(not (d.get("url") and d.get("path")), "一次请选择一个原文链接或文件")
+            if d.get("path") or action == "attach" and not d.get("url"):
+                return attach_workspace_pdf(c, s, d)
             wid = d.get("work") or s.get("current_object_id")
             require(wid, "请提供下载原文的条目标识")
             record(c, s, wid, True)
-            result = fulltext.request(c, wid, d.get("version"), retry=True)
+            result = fulltext.request(c, wid, d.get("version"), retry=True, url=d.get("url") or None)
             if result.get("job_id"):
                 jobs.register_chat_job(c, result["job_id"], module)
             return result
         if action == "reader":
             if not d.get("op") and d.get("work"):
                 d = {**d, "op": "open"}
-            if not d.get("op") or d["op"] in ("state", "context"):
-                result = reading.state(c)
-            else:
-                require(
-                    d["op"] != "open" or d.get("work"), "打开原件需要 work 条目标识"
-                )
-                result = reading.command(c, d)
+            require(d.get("op") != "open" or d.get("work"), "打开原件需要 work 条目标识")
+            result = reading.task_reader(c, run, d)
+            opened = None
+            if d.get("op") == "open":
+                opened = summary(record(c, s, d["work"]))
+                layout = result["layout"]
+                active_id = layout.get(layout.get("activePane"))
+                selected = next((t for t in result["tabs"] if t["id"] == active_id and t["work"] == d["work"]), None)
+                if selected and not result.get("resolution"):
+                    loc = d.get("position") or {}
+                    opened["location"] = {"asset_id": selected["asset"], **({"page": loc["page"]} if "page" in loc else {})}
             return {
+                "view": "private",
+                **({"open": opened} if opened else {}),
+                **({"position": result["position"]} if "position" in result else {}),
                 "layout": result.get("layout"),
                 "tabs": [
                     {"id": t["id"], "work": t["work"], "asset": t["asset"]}
@@ -549,14 +640,18 @@ def execute(c, s, name, p):
         ]
         return result
     if name == "import_workspace_file":
+        if p.get("work") or p.get("version") or p.get("work_id") or p.get("version_id"):
+            return attach_workspace_pdf(c, s, p)
         path = local_read_path(c, s, p["path"])
-        require(
-            path.is_file() and path.stat().st_size <= 150 * 1024 * 1024,
-            "找不到文件或文件过大",
-        )
-        rows = library.import_file(
-            c, path.name, path.read_bytes(), {"title": p["title"]} if p["title"] else {}
-        )
+        require(path.is_file(), "找不到文件")
+        meta = {"title": p["title"]} if p.get("title") else {}
+        if path.suffix.lower() == ".pdf":
+            with path.open("rb") as stream, pdf_input.snapshot(stream) as data:
+                pdf_input.inspect(data)
+                rows = library.import_file(c, path.name, data, meta)
+        else:
+            require(path.stat().st_size <= 150 * 1024 * 1024, "文件过大")
+            rows = library.import_file(c, path.name, path.read_bytes(), meta)
         library.import_lookup(c, rows)
         return {
             "items": [
@@ -617,7 +712,7 @@ def execute(c, s, name, p):
     if name == "open_workspace_item":
         o = record(c, s, p["id"])
         if library_chat(s) and o["kind"] == "work":
-            reading.command(c, {"op": "open", "work": o["id"]})
+            reading.task_reader(c, run, {"op": "open", "work": o["id"]})
             return {"open": summary(o), **chat_sources.metadata(c, s, o["id"])}
         return {"open": summary(o)}
     if name == "link_workspace_records":

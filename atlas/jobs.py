@@ -187,6 +187,9 @@ def retry(c, ident):
     require(
         j["status"] in ("needs_review", "failed", "cancelled"), "任务当前不可重试", 409
     )
+    if j["kind"] in ("parse", "ocr"):
+        require(c.execute("SELECT 1 FROM assets WHERE id=?", (j["payload"].get("asset"),)).fetchone(),
+                "附件已移除，请先重新附加原文件", 409)
     if j["kind"] == "research_run":
         from . import research_space
 
@@ -457,6 +460,7 @@ def perform(j, sessions=None):
         formats,
         appraisal,
         fulltext,
+        pdf_input,
     )
 
     ident = j["id"]
@@ -567,14 +571,18 @@ def perform(j, sessions=None):
                 info = fulltext.target(c, work, p["version"])
                 current = fulltext.existing(c, p["version"])
             content = None
-            if not current:
-                if "url" in p:  # Queued by earlier releases.
+            if not current or p.get("explicit"):
+                if "url" in p:
                     stage("download_pdf")
                     content = connectors.download_open_pdf(p["url"])
-                    result = {"url": p["url"]}
+                    result = {"url": fulltext.source_label(p["url"])}
                 else:
                     result, content = fulltext.retrieve(info, check)
                 if content is not None:
+                    scratch.callback(pdf_input.close, content)
+                    if p.get("explicit"):
+                        fulltext.check_source(info, p["url"])
+                        result.update(fulltext.verify_candidate(info, content))
                     stage("save_pdf")
         elif kind == "pdf_navigation":
             from . import pdf_navigation
@@ -597,14 +605,14 @@ def perform(j, sessions=None):
             stage("extract_text" if kind == "parse" else "recognize_text")
             with db() as c:
                 a = library.asset(c, p["asset"])
-                content = library.asset_bytes(a)
                 pages = [r["seq"] for r in c.execute(
                     "SELECT seq,body,data FROM extraction_sections WHERE asset=? ORDER BY seq", (a["id"],)
                 ) if formats.wants_ocr(r["body"], json.loads(r["data"]))] if kind == "ocr" else []
             if kind == "parse":
-                parts = formats.sections(a, content, check)
+                parts = formats.asset_sections(a, check)
                 stage("index_pdf_navigation" if formats.kind(a["filename"]) == "pdf" else "index_text")
             else:
+                library.verified_asset_path(a)
                 recognized = formats.ocr(a, pages, check) if pages else {}
                 if any(recognized.values()):
                     stage("index_pdf_navigation" if formats.kind(a["filename"]) == "pdf" else "index_text")
@@ -709,9 +717,10 @@ def perform(j, sessions=None):
             elif kind == "download":
                 target = fulltext.target(c, work, p["version"])
                 current = fulltext.existing(c, p["version"])
-                if current:
+                if current and not p.get("explicit"):
                     result = {"status": "ready", "asset_id": current}
                 elif not fulltext.same_target(info, target):
+                    require(not p.get("explicit"), "下载期间条目标识或版本已改变，请核对后重试", 409)
                     c.execute(
                         "UPDATE jobs SET status='queued',stage='queued',token=NULL,available=? WHERE id=?",
                         (now(), ident),
@@ -723,7 +732,7 @@ def perform(j, sessions=None):
                         p["version"],
                         fulltext.filename(target),
                         content,
-                        result["url"],
+                        fulltext.source_label(result["url"]),
                     )
                     result.update(
                         status="downloaded", asset_id=asset["id"], sha=asset["sha"]

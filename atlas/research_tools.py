@@ -136,10 +136,26 @@ def call(c, snapshot, name, payload):
         return space.add(c, pid, payload["work"])
 
 
+def _pdf_attachment(name, args):
+    from pathlib import Path
+
+    if name == "literature_workflow" and args.get("action") in ("download", "attach"):
+        params = args.get("data")
+    elif name == "import_workspace_file" and (args.get("work") or args.get("work_id")):
+        params = args
+    else:
+        return None
+    if isinstance(params, dict) and isinstance(params.get("path"), str) and Path(params["path"]).expanduser().is_absolute():
+        return params
+    return None
+
+
 def interactive(snapshot, name, args):
     if not snapshot.get("module_chat") or snapshot.get("analysis_only"):
         return False
     if name in ("use_local_path", "request_file_download") or name in agent_authority.TOOLS:
+        return True
+    if _pdf_attachment(name, args):
         return True
     from pathlib import Path
     return name in ("list_project_files", "read_project_file", "save_project_file", "create_project_folder",
@@ -149,6 +165,9 @@ def interactive(snapshot, name, args):
 def interact(snapshot, name, args, key, check):
     from . import assistant, research_downloads, research_locations
     require(name in assistant.available(snapshot), "工具超出会话权限", 403)
+    if params := _pdf_attachment(name, args):
+        from . import module_tools
+        return module_tools.attach_authorized_pdf(snapshot, params, key, check)
     if name in agent_authority.TOOLS:
         return agent_authority.call(snapshot, name, args, key, check)
     if name == "request_file_download":

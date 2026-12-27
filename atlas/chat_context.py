@@ -416,7 +416,12 @@ def model_receipt(name, args, result, call):
         return result
     if len(dump(result)) <= 4500:
         return result
-    brief = {k: result[k] for k in ("id", "kind", "title", "rev", "access", "status", "stage", "error", "originals", "files") if k in result}
+    brief = {k: result[k] for k in ("id", "kind", "title", "rev", "access", "status", "stage", "error", "originals", "files",
+                                       "work_id", "version_id", "original_available", "next_action") if k in result}
+    if name == "workspace_job" and result.get("kind") == "download" and isinstance(result.get("result"), dict):
+        receipt = result["result"]
+        brief["result"] = {k: receipt[k] for k in ("asset_id", "sha", "pages", "doi_verified", "message", "status")
+                           if k in receipt}
     if "data" in result:
         data = result["data"]
         brief["data"] = {k: data[k] for k in ("year", "ids", "citekey", "type") if k in data}

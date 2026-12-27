@@ -269,7 +269,7 @@ def normalize(raw, *, version, scope, evidence_level, sources, assessed_at=None)
 def configured_providers():
     from . import connectors
     return [
-        name for name in connectors.PROVIDERS
+        name for name in sorted(connectors.PROVIDERS, key=lambda p: (p != "arxiv", p == "crossref"))
         if name != "unpaywall" and (
             not connectors.SECRETS.get(name) or os.getenv(connectors.SECRETS[name])
         )
@@ -305,6 +305,7 @@ def generation_prompt():
         "include returned query/reference IDs in followup_evidence. If those tools or evidence are unavailable, leave Q_now pending. "
         "Use read_review_original to read additional original text when full-text policy permits; "
         "search_review_references and read_review_reference retrieve external comparison sources without importing them. "
+        "For comparisons prefer arXiv, INSPIRE and open repositories before journal pages. Identify the version you read. "
         "Search result abstracts are not full-text verification. Report exactly what you read. "
         "Do not infer full review coverage from a sample of excerpts. Abstract-only material cannot support any overall score. "
         "Supply two concise strengths, up to two limitations and the principal evidence-based scoring deductions. "

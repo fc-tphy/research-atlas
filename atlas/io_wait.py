@@ -6,7 +6,7 @@ from contextvars import ContextVar, copy_context
 
 import httpx
 
-from .network_routes import proxy_for
+from .network_routes import model_proxy_for as proxy_for
 
 job_check = ContextVar("atlas_job_check", default=lambda: None)
 

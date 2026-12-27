@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from . import author_names
 from .store import (
     audit,
     create,
@@ -253,7 +254,7 @@ def claim_author(c, p):
 
 
 def author_detail(c, ident):
-    p = get(c, ident, "person")
+    p = author_names.present(get(c, ident, "person"))
     works = [
         r["target"]
         for r in edges(c, ident)
@@ -265,7 +266,7 @@ def author_detail(c, ident):
         for r in edges(c, w)
         if r["kind"] == "authored" and r["source"] != ident
     }
-    return {"person": p, "works": [get(c, w) for w in works], "coauthors": coauthors}
+    return {"person": p, "works": [author_names.present(get(c, w)) for w in works], "coauthors": coauthors}
 
 
 def source_changed(c, wid, why, provider):

@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from . import author_names
 from .store import (
     data_path, decoded, dump, fts_expression, get, preferences, require, setting, set_setting, sha,
 )
@@ -552,7 +553,7 @@ def filter_ast(r, expr):
         elif k == "min_priority":
             result = (r.get("priority") or 0) >= int(v)
         elif k == "author":
-            result = str(v).casefold() in " ".join(r["authors"]).casefold()
+            result = str(v).casefold() in author_names.search_text(r["authors"]).casefold()
         else:
             raise ValueError("未知筛选字段 " + str(k))
         if not result:
@@ -907,7 +908,7 @@ def query(c, params=None, all_rows=False, *, projection=False, previews=False):
             )
         )
         r.update(
-            authors=d.get("authors", []),
+            authors=[author_names.display(name) for name in d.get("authors", [])],
             year=str(d.get("year") or ""),
             type=d.get("type", "article"),
             reading=d.get("reading", "unknown"),
@@ -928,7 +929,8 @@ def query(c, params=None, all_rows=False, *, projection=False, previews=False):
         if table:
             structured = {**names.get(wid, {}), **d.get("author_labels", {})}
             r.update(
-                author_labels=[structured.get(name, name) for name in r["authors"]],
+                author_labels=[author_names.display(structured.get(name, name))
+                               for name in d.get("authors", [])],
                 journal=d.get("journal") or journals.get(wid) or "",
                 remote=d.get("open_url") or d.get("url") or "",
                 download_status=downloads.get(wid),
@@ -955,7 +957,7 @@ def query(c, params=None, all_rows=False, *, projection=False, previews=False):
         ]
         fields = {
             "title": r["title"],
-            "author": " ".join(r["authors"]),
+            "author": author_names.search_text(r["authors"]) if term else " ".join(r["authors"]),
             "identifier": " ".join(str(i) for i in [r["citekey"], *r["ids"].values()]),
             "tag": " ".join(tags + r["concept_names"] + r["classification"]),
         }

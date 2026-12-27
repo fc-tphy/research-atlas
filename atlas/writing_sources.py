@@ -9,6 +9,7 @@ from pathlib import Path
 import bibtexparser
 
 from . import (
+    author_names,
     library,
     project_library,
     research_access,
@@ -52,9 +53,10 @@ def bibliography(c, mid, s):
                 {
                     "key": row["ID"],
                     "name": n,
+                    "author": author_names.display(str(row.get("author", ""))),
                     **{
                         k: str(row.get(k, ""))
-                        for k in ("title", "author", "year", "doi", "eprint")
+                        for k in ("title", "year", "doi", "eprint")
                     },
                 }
             )
@@ -86,7 +88,7 @@ def references(c, mid, s, q, folder=""):
             "work": row["id"],
             "key": d.get("citekey", ""),
             "title": row["title"],
-            "author": ", ".join(d.get("authors", [])),
+            "author": ", ".join(map(author_names.display, d.get("authors", []))),
             "year": d.get("year"),
             "related": row["id"] in related,
             "filed": row["id"] in filed,

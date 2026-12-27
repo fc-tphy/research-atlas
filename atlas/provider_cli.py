@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from . import chat_read_tools, io_wait, model_connections, provider_stream
-from .network_routes import cli_proxy_env
+from .network_routes import cli_process_env
 from .provider_api import anthropic_usage, effort_options, efforts
 from .store import AtlasError, atomic, data_path, dump, require
 
@@ -56,7 +56,7 @@ async def _session(conn, prompt, model, effort, *, sign_in=False, owner=None):
     require(command, "请先安装并登录此 CLI", 424)
     folder = data_path("runtime/provider-cli/" + conn["id"])
     folder.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, **cli_proxy_env()}
+    env = cli_process_env()
     # Node-based CLI launchers use /usr/bin/env even when Atlas has an absolute path.
     env["PATH"] = str(Path(command).parent) + os.pathsep + env.get("PATH", os.defpath)
     agy = is_agy(conn)

@@ -6,6 +6,7 @@ import stat
 import time
 from pathlib import Path
 
+from . import chat_approval
 from . import research_access as access, research_space as space
 from .store import AtlasError, NAMES, data_dir, db, dump, get, require, set_setting, sha, uid
 
@@ -231,7 +232,7 @@ def overview(c, pid, binding):
     }
 
 
-def use(snapshot, p, key, check):
+def use(snapshot, p, key, check, *, on_read=None):
     from . import assistant, formats, research_downloads
 
     pid = owner(snapshot)
@@ -300,6 +301,8 @@ def use(snapshot, p, key, check):
             pending = c.execute(
                 "SELECT decision FROM approvals WHERE id=?", (ident,)
             ).fetchone()
+            if pending and pending[0] in ("superseded", "cancelled"):
+                return chat_approval.skipped()
             if pending and pending[0] == "decline":
                 return {"status": "declined"}
             g = eligible(c, pid, binding, path, reading, writing, ident)
@@ -337,6 +340,7 @@ def use(snapshot, p, key, check):
         # Waiting for a person must leave the writer available to chat, notes and jobs.
         while True:
             time.sleep(0.3)
+            chat_approval.poll(check, ident)
             with db() as c:
                 binding = current(c)
                 decision = c.execute(
@@ -420,10 +424,15 @@ def use(snapshot, p, key, check):
             with os.fdopen(fd, "rb") as f:
                 info = os.fstat(f.fileno())
                 require(
-                    stat.S_ISREG(info.st_mode) and info.st_size <= 100 * 1024**2,
+                    stat.S_ISREG(info.st_mode) and (
+                        on_read is not None or path.suffix.lower() == ".pdf" or info.st_size <= 100 * 1024**2
+                    ),
                     "文件不存在或过大",
                 )
                 recheck()
+                if on_read is not None:
+                    result = on_read(f, recheck)
+                    return result
                 if path.suffix.lower() == ".pdf":
                     from pypdf import PdfReader
 
